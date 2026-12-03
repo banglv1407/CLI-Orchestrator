@@ -6,7 +6,7 @@ import { confirm, showMessage } from '../lib/dialogs';
 import { CliEditorModal } from '../components/CliEditorModal';
 import { CliStartModal } from '../components/CliStartModal';
 import { CliSidebar } from '../components/CliSidebar';
-import { TerminalPanel } from '../components/TerminalPanel';
+import { TerminalPanel, type TerminalContextMenu } from '../components/TerminalPanel';
 import { SshConnectionModal } from '../components/SshConnectionModal';
 import { MythicalPet } from '../components/MythicalPet';
 import { Notepad } from '../components/Notepad';
@@ -114,14 +114,7 @@ export function Dashboard() {
   const sshGroups = useMemo(() => Array.from(new Set(sshConnections.map(connection => connection.group || 'Default'))), [sshConnections]);
 
   // ── Global right-click context menu ──
-  const [contextMenu, setContextMenu] = useState<{
-    x: number;
-    y: number;
-    sessionId: string | null;
-    workingDir: string | null;
-    source?: 'main' | 'mini';
-    panel?: 'right' | 'bottom';
-  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<TerminalContextMenu | null>(null);
 
   // ── New File/Directory modal ──
   const [newFileModal, setNewFileModal] = useState<{
@@ -405,18 +398,7 @@ export function Dashboard() {
   const refreshSidebarData = useCallback(async () => {
     const [loadedClis, loadedSessions] = await Promise.all([listClis(), listSessions()]);
     setClis(loadedClis);
-    setSessions((current) => {
-      return loadedSessions.map((s) => {
-        const existing = current.find((es) => es.id === s.id);
-        if (existing?.panel) {
-          return { ...s, panel: existing.panel };
-        }
-        // SSH & Quick shell sessions auto-dock to bottom
-        const isSsh = s.cliName.startsWith('SSH: ');
-        const isQuick = s.cliName === 'Quick - shell';
-        return { ...s, panel: (isSsh || isQuick) ? 'bottom' : 'right' };
-      });
-    });
+    setSessions(loadedSessions);
 
     if (loadedClis.length > 0) {
       const hasActiveCli = loadedClis.some((cli) => cli.name === activeCli);
@@ -631,18 +613,12 @@ export function Dashboard() {
     (session: SessionInfo) => {
       setSessions((current) => {
         const index = current.findIndex((item) => item.id === session.id);
-        const isSshOrQuick = session.cliName.startsWith('SSH: ') || session.cliName === 'Quick - shell';
-        const defaultPanel = isSshOrQuick ? 'bottom' : 'right';
-        const sessionWithPanel = {
-          ...session,
-          panel: session.panel || defaultPanel,
-        };
         if (index >= 0) {
           const next = [...current];
-          next[index] = sessionWithPanel;
+          next[index] = session;
           return next;
         }
-        return [...current, sessionWithPanel];
+        return [...current, session];
       });
       setActiveSessionId(session.id);
     },
@@ -926,37 +902,6 @@ export function Dashboard() {
     }
   }, [refreshGitStatus, loadTabGitDiff]);
 
-  // Drag-and-drop session reordering handlers
-  const handleReorderSessions = useCallback((draggedId: string, targetId: string) => {
-    setSessions((current) => {
-      const draggedIdx = current.findIndex((s) => s.id === draggedId);
-      const targetIdx = current.findIndex((s) => s.id === targetId);
-      if (draggedIdx === -1 || targetIdx === -1) {
-        return current;
-      }
-      const next = [...current];
-      const targetPanel = next[targetIdx].panel || 'right';
-      next[draggedIdx] = { ...next[draggedIdx], panel: targetPanel };
-      
-      const [draggedItem] = next.splice(draggedIdx, 1);
-      const newTargetIdx = next.findIndex((s) => s.id === targetId);
-      next.splice(newTargetIdx, 0, draggedItem);
-      return next;
-    });
-  }, []);
-
-  const handleMoveSessionToPanel = useCallback((sessionId: string, panel: 'bottom' | 'right') => {
-    setSessions((current) => {
-      const idx = current.findIndex((s) => s.id === sessionId);
-      if (idx === -1) return current;
-      const next = [...current];
-      next[idx] = { ...next[idx], panel };
-      const [item] = next.splice(idx, 1);
-      next.push(item);
-      return next;
-    });
-  }, []);
-
   const createSessionForCli = useCallback(
     async (cliName: string, config: { projectTag?: string; workingDir?: string }) => {
       const pendingId = `pending-${Date.now()}`;
@@ -1040,7 +985,7 @@ export function Dashboard() {
     [refreshSidebarData]
   );
 
-  const handleQuickSession = useCallback(async (panel: 'bottom' | 'right' = 'right', parentSessionId?: string | null) => {
+  const handleQuickSession = useCallback(async (parentSessionId?: string | null) => {
     let workingDir: string | undefined;
     const sourceId = parentSessionId === undefined ? (activeSessionId ?? sessions.find(s => s.status === 'running')?.id) : parentSessionId;
     const parent = sessions.find(s => s.id === sourceId && s.status === 'running');
@@ -1059,7 +1004,6 @@ export function Dashboard() {
       workingDir: workingDir || undefined,
       projectTag: undefined,
       status: 'loading',
-      panel,
     };
 
     setPendingSessions((current) => [...current, fakeSession]);
@@ -1072,7 +1016,7 @@ export function Dashboard() {
       });
 
       setPendingSessions((current) => current.filter((item) => item.id !== pendingId));
-      mergeCliIntoState({ ...session, panel });
+      mergeCliIntoState(session);
       if (parent) handleLinkTerminal(session.id, parent.id);
       void refreshSidebarData();
       setAssistantState('Done');
@@ -1099,8 +1043,8 @@ export function Dashboard() {
       }
       setContextMenu(null);
       setActiveMainView('terminal');
-      const detail = (event as CustomEvent<{ panel?: 'right' | 'bottom'; parentSessionId?: string | null }>).detail;
-      const session = await handleQuickSession(detail?.panel === 'bottom' ? 'bottom' : 'right', detail?.parentSessionId);
+      const detail = (event as CustomEvent<{ parentSessionId?: string | null }>).detail;
+      const session = await handleQuickSession(detail?.parentSessionId);
       if (session) window.dispatchEvent(new CustomEvent('focus-active-terminal', { detail: { sessionId: session.id } }));
     };
     window.addEventListener(NEW_TERMINAL_EVENT, openTerminal);
@@ -1115,10 +1059,7 @@ export function Dashboard() {
         terminalShortcutReturnRafRef.current = null;
       }
       const step: -1 | 1 = (e as CustomEvent<{ step?: -1 | 1 }>).detail?.step === -1 ? -1 : 1;
-      const orderedIds = [
-        ...sessions.filter((s) => (s.panel ?? 'right') === 'right').map((s) => s.id),
-        ...sessions.filter((s) => (s.panel ?? 'right') === 'bottom').map((s) => s.id),
-      ];
+      const orderedIds = sessions.map(s => s.id);
       const currentId = activeSessionId && sessions.some((s) => s.id === activeSessionId)
         ? activeSessionId
         : (sessions[0]?.id ?? null);
@@ -1136,12 +1077,6 @@ export function Dashboard() {
     window.addEventListener(CYCLE_TERMINAL_EVENT, cycleTerminal);
     return () => window.removeEventListener(CYCLE_TERMINAL_EVENT, cycleTerminal);
   }, [sessions, activeSessionId, activeMainView, hasUnpinnedFileEditor, paletteOpen, showNotepad, notepadPinned, cliEditorOpen, cliStartModalOpen, sshModalOpen, newFileModal, rewriteModal]);
-
-  useEffect(() => {
-    const reloadSessions = () => { void refreshSidebarData(); };
-    window.addEventListener('clx-reload-sessions', reloadSessions);
-    return () => window.removeEventListener('clx-reload-sessions', reloadSessions);
-  }, [refreshSidebarData]);
 
   const handleAddCli = useCallback(() => {
     setTerminalShortcutOrigin(null);
@@ -1419,8 +1354,6 @@ export function Dashboard() {
               sshConnections={sshConnections}
               terminalLinks={terminalLinks}
               onLinkTerminal={handleLinkTerminal}
-              onReorderSessions={handleReorderSessions}
-              onMoveSessionToPanel={handleMoveSessionToPanel}
               activeMainView={activeMainView}
               nativeBrowserSuspended={paletteOpen || cliEditorOpen || cliStartModalOpen || sshModalOpen || !!newFileModal || !!rewriteModal || (showNotepad && !notepadPinned) || (showFileEditor && !fileEditorPinned) || !!contextMenu}
               theme={theme}

@@ -75,9 +75,7 @@ function ExplorerIcon() {
 
 function TerminalIcon() {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-6 w-6" aria-hidden="true">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-    </svg>
+    <img src="/clx-octopus.png" alt="" className="h-7 w-7 object-contain" aria-hidden="true" />
   );
 }
 
@@ -729,17 +727,13 @@ export function CliSidebar({
         );
       case 'settings':
         return (
-          <div
+          <button
             key="settings"
-            role="button"
-            tabIndex={0}
-            draggable
-            onDragStart={(e) => handleTabDragStart(e, 'settings')}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => handleTabDrop(e, 'settings')}
+            type="button"
+            data-sidebar-settings
             onClick={() => handleSetActiveTab('settings')}
             title={tr("Settings")}
-            className={`relative flex h-10 w-10 items-center justify-center rounded-lg transition-all cursor-grab active:cursor-grabbing select-none outline-none ${
+            className={`relative flex h-10 w-10 items-center justify-center rounded-lg transition-all cursor-pointer select-none outline-none focus-visible:ring-1 focus-visible:ring-cyber-electric ${
               activeTab === 'settings'
                 ? 'text-cyber-neon bg-cyber-neon/10 shadow-neon-sm'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-cyber-base/40'
@@ -751,7 +745,7 @@ export function CliSidebar({
               )}
               <SettingsIcon />
             </div>
-          </div>
+          </button>
         );
       default:
         return null;
@@ -2118,15 +2112,15 @@ export function CliSidebar({
         />
       )}
       {/* 1. Left-most Activity Bar (VSCode Style) */}
-      <nav className="flex h-full w-14 flex-col items-center border-r border-cyber-line/50 bg-cyber-base/70 py-4 shrink-0 select-none">
-        <div className="flex flex-col gap-4 items-center flex-1 w-full overflow-y-auto scrollbar-none py-1">
+      <nav data-sidebar-activity-bar className="flex h-full min-h-0 w-14 flex-col items-center border-r border-cyber-line/50 bg-cyber-base/70 py-4 shrink-0 select-none">
+        <div className="flex min-h-0 flex-col gap-4 items-center flex-1 w-full overflow-y-auto scrollbar-none py-1 [&>div]:shrink-0">
           {tabsOrder
             .filter((tab) => !PINNED_SIDEBAR_TABS.has(tab) && visibleTabs.includes(tab))
             .map(renderTabButton)}
         </div>
-        <div className="mt-auto flex shrink-0 flex-col items-center gap-3 border-t border-cyber-line/40 pt-3">
+        <div data-sidebar-pinned className="mt-auto flex shrink-0 flex-col items-center gap-3 border-t border-cyber-line/40 pt-3">
           {tabsOrder
-            .filter((tab) => PINNED_SIDEBAR_TABS.has(tab) && visibleTabs.includes(tab))
+            .filter((tab) => PINNED_SIDEBAR_TABS.has(tab))
             .map(renderTabButton)}
         </div>
       </nav>

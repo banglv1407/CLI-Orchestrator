@@ -3,12 +3,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 
 // Actual React/xterm rendering and keyboard events; Tauri IPC is simulated.
 const directory = path.resolve('.temp/terminal-search');
 await fs.mkdir(directory, { recursive: true });
 const profile = await fs.mkdtemp(path.join(directory, 'profile-'));
 const configPath = path.join(directory, 'vite.config.mjs');
+const outDir = path.join(profile, 'dist');
 await fs.writeFile(configPath, `import base from '../../vite.config.mjs';
 export default {
   ...base,
@@ -16,8 +18,6 @@ export default {
     if(id.split('?')[0].replaceAll('\\\\','/').endsWith('/src/components/TerminalPanel.tsx'))
       return code.replace('handle = terminalRefs.current[session.id];','handle = terminalRefs.current[session.id]; window.__searchHandles = terminalRefs.current;');
   }},...base.plugins],
-  optimizeDeps: {noDiscovery:false,include:['react','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','@xterm/xterm','@xterm/addon-fit','@xterm/addon-search']},
-  server: {...base.server,host:'127.0.0.1',port:5192,strictPort:true},
 };`);
 const processes = [];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -32,7 +32,12 @@ async function until(read, description, timeout = 25000) {
 const report = { scope: 'Current React + installed xterm/SearchAddon; simulated Tauri IPC', cases: [], exceptions: [] };
 let socket, evaluate;
 try {
-  const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--config', configPath, '--configLoader', 'native'], { windowsHide: true, stdio: 'pipe' });
+  const viteBin = 'node_modules/vite/bin/vite.js';
+  const config = ['--config', configPath, '--configLoader', 'native', '--outDir', outDir];
+  const build = spawn(process.execPath, [viteBin, 'build', ...config], { windowsHide: true, stdio: 'inherit' });
+  processes.push(build);
+  assert.equal((await once(build, 'exit'))[0], 0, 'instrumented frontend build');
+  const vite = spawn(process.execPath, [viteBin, 'preview', ...config, '--host', '127.0.0.1', '--port', '5192', '--strictPort'], { windowsHide: true, stdio: 'pipe' });
   processes.push(vite);
   let viteLog = '';
   vite.stdout.on('data', data => { viteLog += data; });
@@ -83,14 +88,12 @@ try {
   const shimMatch = smokeSource.match(/await call\('Page.addScriptToEvaluateOnNewDocument', \{ source: `([\s\S]*?)` \}\);/);
   assert.ok(shimMatch, 'existing Tauri browser fixture');
   const shim = vm.runInNewContext('`' + shimMatch[1] + '`');
-  const sessions = ['search-a', 'search-b'].map(id => ({ id, cliName: 'powershell', title: id, status: 'running', workingDir: 'D:\\CLI-Ochestor', panel: 'right' }));
+  const sessions = ['search-a', 'search-b'].map(id => ({ id, cliName: 'powershell', title: id, status: 'running', workingDir: 'D:\\CLI-Ochestor' }));
   await call('Page.enable');
   await call('Runtime.enable');
   await call('Emulation.setFocusEmulationEnabled', { enabled: true });
   await call('Page.addScriptToEvaluateOnNewDocument', { source: shim + `
     window.__smokeTerminalSessions = ${JSON.stringify(sessions)};
-    localStorage.setItem('ai-cli-right-panel-visible','true');
-    localStorage.setItem('clx-mini-terminal-display-mode','title-only');
     localStorage.setItem('clx-ui-language','en');
     window.__searchKeyEvents = [];
     window.addEventListener('keydown',event=>{
@@ -108,7 +111,7 @@ try {
     };
   ` });
   await call('Page.navigate', { url: 'http://127.0.0.1:5192' });
-  await until(() => evaluate('Boolean(window.__searchHandles?.["search-a"]?.term.element && document.querySelector("[data-mini-terminal-session=search-b]"))'), 'actual main terminals');
+  await until(() => evaluate('Boolean(window.__searchHandles?.["search-a"]?.term.element && document.querySelector("[data-terminal-graph-node=search-b]"))'), 'actual main terminals');
   await pause(600);
   const key = async (name, modifiers = 0) => {
     const codes = { f: ['KeyF',70], F: ['KeyF',70], g: ['KeyG',71], G: ['KeyG',71], F3: ['F3',114], Enter: ['Enter',13], Escape: ['Escape',27], Backspace: ['Backspace',8] };
@@ -146,7 +149,7 @@ try {
   assert.equal((await state()).result,'1/3');
   assert.deepEqual((await state()).position.start,first.position.start);
   assert.ok(first.position.start.y < await evaluate('__searchHandles["search-a"].term.buffer.active.baseY'), 'search includes off-screen scrollback');
-  assert.ok((await state()).decorations > 0, 'SearchAddon renders actual decorations without proposed-API error');
+  await until(async () => (await state()).decorations > 0, 'SearchAddon renders actual decorations');
   report.cases.push('incremental input stays on first match; off-screen scrollback and decorations');
 
   for (const [name,modifiers,result] of [['Enter',0,'2/3'],['Enter',0,'3/3'],['Enter',0,'1/3'],['Enter',8,'3/3'],['F3',0,'1/3'],['F3',8,'3/3'],['g',2,'1/3'],['G',10,'3/3']]) {
@@ -195,7 +198,7 @@ try {
 
   await setQuery('Needle');
   await until(() => evaluate('__searchState().result==="1/3"'), 'active search before switch');
-  await evaluate('document.querySelector("[data-mini-terminal-session=search-b]").click()');
+  await evaluate('document.querySelector("[data-terminal-graph-node=search-b]").click()');
   await until(() => evaluate('__searchState("search-b").result==="1/2" && __searchState("search-b").inputFocused'), 'new terminal search');
   assert.equal((await state()).selection,'');
   assert.equal((await state()).markers,0);
@@ -203,7 +206,7 @@ try {
   await pause(300);
   assert.equal((await state('search-b')).result,'1/2');
   assert.equal((await state()).markers,0);
-  await evaluate('document.querySelector("[data-mini-terminal-session=search-a]").click()');
+  await evaluate('document.querySelector("[data-terminal-graph-node=search-a]").click()');
   await until(() => evaluate('__searchState().result==="1/4"'), 'returning session count');
   assert.equal((await state('search-b')).markers,0);
   report.cases.push('tab switching clears old session marks; background output cannot change visible results');
@@ -235,7 +238,9 @@ try {
   await key('f',2);
   assert.equal((await state()).bar,false);
   assert.equal((await evaluate('__searchKeyEvents.slice(-1)'))[0].prevented,false);
-  await evaluate('document.querySelector("[data-mini-terminal-session=search-a]").click()');
+  await evaluate('window.dispatchEvent(new CustomEvent("switch-main-view",{detail:"terminal"}))');
+  await until(() => evaluate('!!document.querySelector("[data-terminal-graph-node=search-a]")'), 'map available on the terminal view');
+  await evaluate('document.querySelector("[data-terminal-graph-node=search-a]").click()');
   await pause(300);
   await evaluate('(() => {const input=document.createElement("input");input.id="other-editor";document.body.append(input);input.focus();})()');
   await key('f',2);

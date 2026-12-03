@@ -81,23 +81,21 @@ export async function runChainMiniCases(ctx) {
     }
     await invoke('send_cli_input',{request:{sessionId:created[0],input:'echo CLX_MINI_WEB_PTY_MARKER\r'}});
     await until(()=>shell.evaluate('Array.from(document.querySelectorAll(".xterm-rows > div")).some(node=>node.textContent.trim()==="CLX_MINI_WEB_PTY_MARKER")'),'retained PTY output');
-    await shell.evaluate(`document.querySelector('[data-mini-terminal-session="${created[0]}"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:800,clientY:400}))`);
-    await click('[data-mini-context-action="move-panel"]');await until(()=>shell.evaluate('!!document.querySelector("[data-mini-terminal-panel=bottom]")'),'bottom mini terminal');
-    await shell.evaluate(`document.querySelector('button[title="Show Right Panel"]')?.click()`);
-    await until(()=>shell.evaluate('document.querySelector("[data-mini-terminal-panel=right]")?.getBoundingClientRect().width>0'),'right mini terminal expanded');
-    await click(`[data-mini-web-panel="bottom"] [data-mini-web-tab="${chainTab}"]`);await until(async()=>(await snapshot(chainId)).visible,'web alongside both PTY areas');
-    const separate=await shell.evaluate('(()=>{const r=selector=>document.querySelector(selector).getBoundingClientRect();return {right:r("[data-mini-terminal-panel=right]").right<=r("[data-mini-web-panel=right]").left+2,bottom:r("[data-mini-terminal-panel=bottom]").bottom<=r("[data-mini-web-panel=bottom]").top+2};})()');assert.deepEqual(separate,{right:true,bottom:true});
+    await until(() => shell.evaluate('document.querySelectorAll("[data-live-terminal-preview]").length>=2'), 'terminal map cards');
+    await click(`[data-mini-web-panel="bottom"] [data-mini-web-tab="${chainTab}"]`);
+    await until(async () => (await snapshot(chainId)).visible, 'mini web opens its existing tab');
+    assert.equal(await shell.evaluate('document.querySelectorAll("[data-mini-terminal-panel]").length'), 0);
     await click(`[data-mini-web-panel="bottom"] [data-mini-web-close="${secondTab}"]`);await until(async()=>(await snapshot(secondId))===null,'close exactly one web tab');
     assert.equal(await shell.evaluate(`document.querySelectorAll('[data-mini-web-tab="${secondTab}"]').length`),0);assert((await snapshot(chainId)).visible);
     const running=await invoke('list_sessions');assert(created.every(id=>running.some(session=>session.id===id)));
     assert(await shell.evaluate('Array.from(document.querySelectorAll(".xterm-rows > div")).some(node=>node.textContent.trim()==="CLX_MINI_WEB_PTY_MARKER")'));
     assert.equal(await shell.evaluate('!!document.querySelector("[data-terminal-broadcast]")'),false);
     await capture('native-web-mini-and-terminal-panels.png');
-    report.cases.push('right columns and bottom rows separate web from live mini terminals; closing a web tab preserves both real PTYs and their buffers');
+    report.cases.push('right and bottom mini web areas open existing tabs; closing a web tab preserves both real PTYs and their buffers');
     await choice('[data-mini-web-panel=right] [data-web-mini-display]','title-only');assert.equal(await shell.evaluate('document.querySelectorAll("[data-web-mini-preview]").length'),0);
     await choice('[data-mini-web-panel=right] [data-web-mini-display]','preview');await click('[data-web-mini-hide=right]');
     await until(()=>shell.evaluate('!document.querySelector("[data-mini-web-panel=right]") && !!document.querySelector("[data-mini-web-panel=bottom]")'),'independent web panel hide');
-    assert(await shell.evaluate('document.querySelector("[data-mini-terminal-panel=right]").getBoundingClientRect().width>0'));
+    assert.equal(await shell.evaluate('document.querySelectorAll("[data-mini-terminal-panel]").length'), 0);
     await choice('[data-web-mini-placement]','both');
     report.cases.push('mini-web title/preview mode and per-area hiding are independent of terminal panel state');
   } finally {for(const id of created)await invoke('stop_cli',{request:{sessionId:id}}).catch(()=>undefined);}

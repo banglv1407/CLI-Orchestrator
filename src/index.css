@@ -225,18 +225,6 @@ pre {
   animation: slideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.mini-terminal-viewport .xterm-viewport,
-.mini-terminal-viewport .xterm-scrollable-element {
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
-}
-.mini-terminal-viewport .xterm-viewport::-webkit-scrollbar,
-.mini-terminal-viewport .xterm-scrollable-element::-webkit-scrollbar {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
-}
-
 /* ═══════════════════════════════════════════════════════════════
    Remote Server Monitor Widget
    ═══════════════════════════════════════════════════════════════ */

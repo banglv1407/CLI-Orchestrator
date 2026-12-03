@@ -27,7 +27,6 @@ export interface SessionInfo {
   status: string;
   workingDir?: string;
   projectTag?: string;
-  panel?: 'bottom' | 'right';
 }
 
 export interface TerminalAgentSessionTitle {

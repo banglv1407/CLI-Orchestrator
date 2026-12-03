@@ -1,7 +1,7 @@
 {
   "name": "clx",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.2.4",
   "type": "module",
   "scripts": {
     "postinstall": "node scripts/patch-jsnes-ppu.mjs",
@@ -29,6 +29,8 @@
     "test:terminal-shortcuts:ui": "node scripts/terminal-shortcuts-smoke.mjs",
     "test:terminal-links": "node --test scripts/terminal-links.test.mjs",
     "test:terminal-links:ui": "node scripts/terminal-links-smoke.mjs",
+    "test:terminal-map": "node --test scripts/terminal-live-map.test.mjs",
+    "test:terminal-map:native": "node scripts/terminal-live-map-native-smoke.mjs",
     "test:ssh-fingerprint:ui": "node scripts/ssh-fingerprint-smoke.mjs",
     "test:web-browser": "node --test scripts/web-browser.test.mjs scripts/sidebar-navigation.test.mjs",
     "test:web-browser:native": "node scripts/web-browser-native-smoke.mjs"

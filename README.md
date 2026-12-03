@@ -98,8 +98,8 @@ SOCKS4/5 or SSH hops. Reorder/remove hops before saving the named connection.
 Intermediate HTTP proxies must allow CONNECT to the next hop. Downstream SSH
 fingerprints are fetched through the preceding route.
 
-Choose **Mini web: right / bottom / both** in the Web toolbar to show a separate
-web-preview column beside mini terminals and a separate row below their tray.
+Choose **Mini web: right / bottom / both** in the Web toolbar to show a
+web-preview column on the right, a row at the bottom, or both.
 Cards select/close the existing web tabs; they do not create duplicate browsers
 or stop terminal sessions. Preview/Title only and panel placement persist.
 
@@ -135,22 +135,24 @@ the server starts. Fetching a fingerprint never rotates an existing host key.
 ### Terminal sessions
 
 Press **Ctrl + `** anywhere in CLX to create and focus a new local terminal.
-The new terminal links to the active session. Right-click a terminal or mini
-card to create a linked local terminal on the right or bottom. **Terminal links**
-shows the graph horizontally or vertically; select a node to switch sessions,
-or change **Parent terminal** to reconnect it. Local terminal and Explorer
-context menus also offer **Open in VS Code** for their recorded folder/file.
+The new terminal links to the active session. Right-click a terminal or map
+card to create a linked local terminal. In the **Live Terminal Map**, click
+inside a card to type, copy or paste. Scroll over the card to read history, then
+choose **Return to live output**. Click its title to switch the main terminal,
+drag the title to move it, or use **Parent terminal** to reconnect it. Local
+terminal and Explorer context menus offer **Open in VS Code**.
+
+Settings stays visible at the bottom of the activity bar. Closing CLX asks for
+Exit/Cancel; Exit stops its terminals and closes the app without hiding to a tray.
+The application uses the octopus/terminal icon documented in `assets/brand/`.
 This replaces Ctrl+Shift+N. Editors and dialogs keep their drafts; use
 **Return to previous view** to resume them after opening a terminal.
 
-Mini terminal headers display the current agent session title, with the full
-title on hover. Choose **Title only** in either mini-panel display selector for
-compact session rows without terminal previews; the choice persists.
-Hold **Ctrl** and click mini terminals to add/remove sessions from a group,
-including sessions in both panels. Typing or pasting in a selected main terminal
-sends the same input to the group. Click a single terminal normally or choose
-**Clear selection** to return to one session. Both mini-terminal display modes
-support group input.
+Map headers display the current agent session title, with the full title on
+hover. Hold **Ctrl** and click map titles to add or remove sessions from a group.
+Typing or pasting from a selected card or main terminal sends the same input to
+the group. Click a title normally or choose **Clear selection** to return to one
+session.
 Hermes names follow its current session metadata for new and
 resumed sessions, including Hermes launched in a local shell. Other agents use
 live terminal titles with saved resume titles as a fallback. Untitled sessions
@@ -159,8 +161,8 @@ Explorer shows Workspace Files and Git Diff; Quick Config Files remains
 available in its dedicated manager, without a duplicate Explorer panel.
 
 The Terminal Orchestrator sidebar provides **CLIs**, **VM**, **Configs**, and
-**Explorer**. Use CLIs to start sessions and the mini-terminal panels to select
-running sessions.
+**Explorer**. Use CLIs to start sessions and the Live Terminal Map to switch
+between them.
 
 ### Copying a pet pack to another computer
 

@@ -2,7 +2,9 @@
 
 ## Status
 
-Implemented.
+Retired with the right and bottom mini-terminal panels. The
+[Live Terminal Map](US-073-live-terminal-map.md) now shows session titles and
+interactive previews.
 
 ## Lane
 

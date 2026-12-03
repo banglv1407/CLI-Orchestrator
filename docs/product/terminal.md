@@ -5,7 +5,7 @@ sessions.
 
 ## New Terminal Shortcut
 
-- Ctrl+` creates a local Quick shell, docks it on the right, switches to the
+- Ctrl+` creates a local Quick shell, switches to the
   terminal view and focuses its xterm after mounting. It works from every main
   view, sidebar, editable field, app modal, palette and game, including when no
   terminals exist. Ctrl+Shift+N is no longer bound to creation.
@@ -19,32 +19,36 @@ sessions.
 - New terminals inherit the active local working directory. From remote SSH
   sessions, use the local shell default instead of a remote-only path.
 - Creating a new terminal clears the temporary mini-terminal input group.
-- `Ctrl+Tab` cycles forward through active terminal sessions (ordered across the
-  right panel then bottom tray) and wraps back to the first terminal after the
-  last; `Ctrl+Shift+Tab` cycles backward. Cycling clears any active
-  mini-terminal broadcast group.
-- Right-clicking a mini-terminal card or mini-terminal panel background opens a
-  dedicated mini-terminal context menu with New Terminal, Reload, Preview/Title
-  only display toggle, Config (Appearance settings), panel docking move, and
-  session close.
+- `Ctrl+Tab` cycles forward through sessions in session-list order and wraps
+  around. `Ctrl+Shift+Tab` cycles backward. Cycling clears the input group.
 - File editor and Notepad search debounce query evaluation (with IME composition
   guard) and highlight/scroll matches without stealing focus from the search
   input while typing.
 
 ## Linked terminals and VS Code
 
-- Right-click the main terminal or a mini card and choose **New linked local
-  terminal: right / bottom**. The new shell uses the clicked local session's
+- Right-click the main terminal or a map card and choose **New linked local
+  terminal**. The new shell uses the clicked local session's
   recorded working directory, even when another session is active. A child of
   an SSH session uses the local shell default directory.
 - Ctrl+Backquote links the new shell to the active running terminal; with no
   terminal it creates a root. Linking describes navigation and does not enable
   group input or copy the parent process, environment, or command history.
-- **Terminal links** displays the running sessions as a graph across both trays.
-  Select a node to activate its session. Choose **Horizontal / Vertical**, or
+- **Live terminal map** displays sessions as connected cards with live parsed
+  output and shell or agent type badges. Click inside a preview to type, select
+  text, copy, or paste. Use its title to switch to the main terminal. A completed
+  session keeps its output available until closed.
+- Scroll over the preview or use Shift+Page Up and Shift+Page Down to browse
+  parsed history. The preview holds its current contents during review and
+  text selection. **Return to live output** or typing resumes live output.
+- Drag tabs to position cards, drag empty map space to pan, zoom, fit/reset or
+  expand the map. Expanded maps keep Settings accessible. Manual positions and
+  type arrangement persist; changing arrangement/direction clears manual positions.
+  Choose **Horizontal / Vertical**, **By links / By terminal type**, or
   **Parent terminal** to reconnect the selected session. **No link** detaches it.
   Cycles are prevented. Closing a parent leaves its children running as roots.
-  Collapse the graph header to reclaim space; terminals and previews stay mounted.
+  Collapse the graph header to reclaim space. Main terminals keep their parsed
+  buffers, and reopening the map rebuilds previews from those buffers.
 - Links and graph direction persist locally for matching session IDs and survive
   session-list reloads. They do not restore terminated PTYs after an app restart.
 - **Open in VS Code** is available from local terminal/mini context menus and
@@ -53,13 +57,24 @@ sessions.
   paths are excluded. The directory is the session's recorded start directory;
   live shell `cd` changes are not tracked.
 
+## Navigation, identity and closing the app
+
+- Settings is pinned at the bottom of the activity bar, outside its scrolling
+  feature list. It cannot be hidden by preferences or the Navigation editor.
+- The app icon, favicon, terminal activity icon and map header use the generated
+  octopus/terminal identity in `assets/brand/` and the native icon sizes derived
+  from it. The prompt and generation workflow are recorded there.
+- Clicking the window close button asks for Exit/Cancel using the current
+  interface language. Cancel or dismiss keeps the window and running terminals;
+  Exit stops the app's terminal sessions and closes the process. Closing never
+  hides to a system tray, and this build does not register a tray icon.
+
 ## Rendering Contract
 
-- Optional mini web areas have their own right column and bottom row, separate
-  from terminal cards. Their visibility and Preview/Title only choices do not
-  change terminal display, grouping, docking, buffers or PTY sessions. Web cards
-  activate the existing browser tab in the main area. Switching to an empty
-  terminal workspace keeps the browser mounted so its tabs/cards remain available.
+- Optional mini web areas have their own right column and bottom row. Their
+  placement and Preview/Title only choices are independent of the terminal map.
+  Web cards activate the existing browser tab in the main area. Switching to an
+  empty terminal workspace keeps the browser mounted so its tabs/cards remain available.
 
 - PTY output owns the terminal buffer. App status, session metadata, and helper
   controls must be rendered outside the xterm buffer.
@@ -128,20 +143,9 @@ sessions.
   view closes terminal search. Other editable controls keep their shortcuts.
   Search listeners are disposed when a session or the terminal panel closes.
 
-## Mini Terminal Titles
+## Terminal Map Titles
 
-- Both the bottom tray and right panel offer a display selector: Mini terminal
-  (the default live preview) or Title only. The choice is shared by both panels
-  and persists under `clx-mini-terminal-display-mode`.
-- Title only shows compact session title rows with full-title tooltips, active
-  selection, and a stop/close button. Clicking or pressing Enter/Space selects
-  the main terminal; session dragging and docking remain available.
-- Title only removes the preview and CLI/folder information bar, reduces the
-  bottom tray height, and hides preview scaling controls. Mini xterms and their
-  pending synchronization work are disposed; main terminals keep running and
-  keep their parsed buffers, output, input, and title updates. Returning to
-  Mini terminal recreates previews from the current main buffers.
-- Every mini terminal uses its corresponding main terminal's current title,
+- Every map card uses its corresponding main terminal's current title,
   including agent-provided OSC 0/2 title changes. Titles belong to the PTY
   session ID, so multiple sessions of the same agent remain independent.
 - Resuming a session from Agent Sessions carries that agent's saved session
@@ -160,28 +164,25 @@ sessions.
   its active owner is registered, a known resume ID can resolve the saved name.
   An untitled current conversation falls back to CLI/folder, not an ID or the
   previously resumed conversation's name. Custom CLI `HERMES_HOME` is honored.
-- Both the right and bottom layouts show this title above the mini terminal.
-  Title-only rows use the same resolved title.
-  Hovering the card, header, or information bar reveals the full current title,
-  including long titles. The information bar retains the CLI/folder metadata.
+- The card header shows the current title and reveals the full title on hover.
+  The card footer shows the recorded working folder or CLI name.
 - Session titles are agent/user content and keep their original language.
   Removing a session disposes its title listener and removes its live title.
 - Do not infer a title from the latest agent history entry or folder alone:
   another running session can share both the agent and working directory.
 
-## Mini Terminal Group Input
+## Terminal Map Group Input
 
-- Ctrl-click mini terminals (Cmd-click on macOS) to add/remove recipients across
-  both the bottom tray and right panel. The first modifier click includes the
-  active running session. Ctrl/Cmd+Enter or Space also toggles a focused card.
+- Ctrl-click card titles (Cmd-click on macOS) to add or remove recipients. The
+  first modifier click includes the active running session. Ctrl/Cmd+Enter or
+  Space also toggles a focused card.
 - Selected cards have a highlighted border and checkmark; a separate ring marks
-  the active main terminal. The group and count work in both preview and Title
-  only modes. Modifier selection must not drag, reorder, or dock sessions.
-- With two or more running sessions selected, typing in a selected main
-  terminal sends the same input to all group members. Enter, Shift+Enter,
+  the active main terminal.
+- With two or more running sessions selected, typing in a selected preview or
+  main terminal sends the same input to all group members. Enter, Shift+Enter,
   editing/control keys, and Unicode/IME input follow the same path. There is no
   separate composer and no automatic submission after paste.
-- Pasting in the main terminal or its Paste menu sends the text once to each
+- Pasting in a selected terminal or its Paste menu sends the text once to each
   selected session. Normalize pasted newlines and apply each recipient's own
   bracketed-paste mode, independently of the source's mode. The ordinary
   single-terminal native clipboard path retains ownership when no group is active.

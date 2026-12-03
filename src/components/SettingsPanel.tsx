@@ -43,10 +43,6 @@ import {
   setTerminalFontSize,
   getTerminalFontFamily,
   setTerminalFontFamily,
-  getMiniTerminalDisplayMode,
-  setMiniTerminalDisplayMode,
-  getMiniTerminalScale,
-  setMiniTerminalScale,
   UI_ZOOM_PRESETS,
   UI_FONT_OPTIONS,
   TERMINAL_FONT_SIZES,
@@ -169,8 +165,6 @@ export function SettingsPanel({ theme, setTheme }: SettingsPanelProps) {
   const [uiFont, setUiFontState] = useState(getUiFontFamily);
   const [termFontSize, setTermFontSizeState] = useState(getTerminalFontSize);
   const [termFontFamily, setTermFontFamilyState] = useState(getTerminalFontFamily);
-  const [miniDisplayMode, setMiniDisplayModeState] = useState(getMiniTerminalDisplayMode);
-  const [miniScale, setMiniScaleState] = useState(getMiniTerminalScale);
 
   useEffect(() => {
     const onAppChange = () => {
@@ -181,17 +175,11 @@ export function SettingsPanel({ theme, setTheme }: SettingsPanelProps) {
       setTermFontSizeState(getTerminalFontSize());
       setTermFontFamilyState(getTerminalFontFamily());
     };
-    const onMiniChange = () => {
-      setMiniDisplayModeState(getMiniTerminalDisplayMode());
-      setMiniScaleState(getMiniTerminalScale());
-    };
     window.addEventListener('clx-appearance-changed', onAppChange);
     window.addEventListener('clx-terminal-font-changed', onTermChange);
-    window.addEventListener('clx-mini-terminal-config-changed', onMiniChange);
     return () => {
       window.removeEventListener('clx-appearance-changed', onAppChange);
       window.removeEventListener('clx-terminal-font-changed', onTermChange);
-      window.removeEventListener('clx-mini-terminal-config-changed', onMiniChange);
     };
   }, []);
 
@@ -697,52 +685,6 @@ export function SettingsPanel({ theme, setTheme }: SettingsPanelProps) {
                     <p className="text-[10px] text-slate-500">{tr("Phông chữ monospace hiển thị trong cửa sổ terminal.")}</p>
                   </div>
 
-                  <div className="rounded-lg border border-cyber-line/60 bg-cyber-base/40 p-4 space-y-2 text-xs text-slate-200">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold">{tr("Mini terminal display")}</span>
-                      <select
-                        value={miniDisplayMode}
-                        onChange={(e) => setMiniTerminalDisplayMode(e.target.value === 'title-only' ? 'title-only' : 'preview')}
-                        aria-label={tr("Mini terminal display")}
-                        data-mini-terminal-display
-                        className="rounded border border-cyber-line bg-cyber-base px-2.5 py-1 font-semibold text-cyber-neon outline-none transition focus:border-cyber-neon cursor-pointer text-xs max-w-[160px] truncate"
-                      >
-                        <option value="preview">{tr("Mini terminal")}</option>
-                        <option value="title-only">{tr("Title only")}</option>
-                      </select>
-                    </div>
-                    <p className="text-[10px] text-slate-500">{tr("Ctrl+click to select multiple terminals")}</p>
-                  </div>
-
-                  <div className="rounded-lg border border-cyber-line/60 bg-cyber-base/40 p-4 space-y-2 text-xs text-slate-200">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold">{tr("Mini terminal scale")}</span>
-                      <span className="font-mono font-bold text-cyber-neon bg-cyber-neon/10 border border-cyber-neon/40 rounded px-2 py-0.5">
-                        {Math.round(miniScale * 100)}%
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="range"
-                        min="0.5"
-                        max="2.0"
-                        step="0.05"
-                        disabled={miniDisplayMode === 'title-only'}
-                        value={miniScale}
-                        onChange={(e) => setMiniTerminalScale(parseFloat(e.target.value))}
-                        className="flex-1 h-1.5 accent-cyber-neon cursor-pointer disabled:opacity-40"
-                      />
-                      {Math.round(miniScale * 100) !== 100 && (
-                        <button
-                          type="button"
-                          onClick={() => setMiniTerminalScale(1.0)}
-                          className="rounded border border-slate-600/60 bg-slate-800/40 px-1.5 py-0.5 text-[10px] font-mono text-slate-400 hover:text-slate-200 transition"
-                        >
-                          100%
-                        </button>
-                      )}
-                    </div>
-                  </div>
                 </div>
 
                 {/* Live Preview Card */}
@@ -1291,6 +1233,7 @@ function SidebarOrderEditor() {
   const [visibleTabs, setVisibleTabs] = useState<SidebarTab[]>(loadVisibleSidebarTabs);
 
   const saveConfig = (newOrder: SidebarTab[], newVisible: SidebarTab[]) => {
+    newVisible = [...new Set([...newVisible, ...PINNED_TABS])];
     const normalizedOrder = normalizeSidebarOrder(newOrder);
     setOrder(normalizedOrder);
     setVisibleTabs(newVisible);
@@ -1301,6 +1244,7 @@ function SidebarOrderEditor() {
   };
 
   const toggleVisibility = (tab: SidebarTab) => {
+    if (PINNED_TABS.has(tab)) return;
     if (visibleTabs.includes(tab) && visibleTabs.length <= 1) {
       return;
     }
@@ -1408,15 +1352,16 @@ function SidebarOrderEditor() {
               <button
                 type="button"
                 onClick={() => toggleVisibility(tab)}
+                disabled={isPinned}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-all cursor-pointer ${
                   isVisible
                     ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25 shadow-sm'
                     : 'bg-zinc-800 text-zinc-400 border-zinc-700 hover:text-zinc-200 hover:bg-zinc-700/60'
                 }`}
-                title={isVisible ? tr("Nhấp để ẩn khỏi thanh Active Bar") : tr("Nhấp để hiển thị trên thanh Active Bar")}
+                title={isPinned ? tr('Always visible') : isVisible ? tr("Nhấp để ẩn khỏi thanh Active Bar") : tr("Nhấp để hiển thị trên thanh Active Bar")}
               >
                 <span>{isVisible ? '👁️' : '🙈'}</span>
-                <span>{isVisible ? tr("Hiển thị") : tr("Đã ẩn")}</span>
+                <span>{isPinned ? tr('Always visible') : isVisible ? tr("Hiển thị") : tr("Đã ẩn")}</span>
               </button>
 
               {/* Reorder Buttons */}

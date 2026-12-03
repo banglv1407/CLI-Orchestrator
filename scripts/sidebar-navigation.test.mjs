@@ -15,6 +15,12 @@ function storage(initial = {}) {
   };
 }
 
+test('Settings is restored even when saved preferences attempt to hide it', () => {
+  const saved = storage({ 'ai-cli-sidebar-visible-tabs': '["web"]', 'ai-cli-sidebar-web-added': 'true', 'ai-cli-sidebar-ai-chat-added': 'true' });
+  assert.deepEqual(loadVisibleSidebarTabs(saved), ['web', 'settings']);
+  assert.deepEqual(loadVisibleSidebarTabs(saved), ['web', 'settings']);
+});
+
 test('fresh navigation includes AI Companion, and a later explicit hide survives reload', () => {
   const saved = storage();
   assert.deepEqual(loadSidebarOrder(saved), DEFAULT_SIDEBAR_ORDER);

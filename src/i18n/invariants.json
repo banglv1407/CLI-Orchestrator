@@ -1,4 +1,10 @@
 [
+  "PowerShell",
+  "CMD",
+  "Bash",
+  "Gemini",
+  "Aider",
+  "Shell",
   "$ bun run build && cargo check",
   "&gt;",
   "&middot;",

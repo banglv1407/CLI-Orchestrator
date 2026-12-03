@@ -15,7 +15,8 @@ applyAppearanceSettings();
 const removeNewTerminalShortcut = installNewTerminalShortcut(
   window,
   () => {
-    window.dispatchEvent(new Event(NEW_TERMINAL_EVENT));
+    const previewId = document.activeElement?.closest<HTMLElement>('[data-live-terminal-preview]')?.dataset.liveTerminalPreview;
+    window.dispatchEvent(new CustomEvent(NEW_TERMINAL_EVENT, { detail: previewId ? { parentSessionId: previewId } : undefined }));
   },
   (step) => {
     window.dispatchEvent(new CustomEvent(CYCLE_TERMINAL_EVENT, { detail: { step } }));

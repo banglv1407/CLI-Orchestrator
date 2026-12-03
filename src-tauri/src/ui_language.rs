@@ -9,12 +9,9 @@ pub enum UiLanguage {
 }
 
 pub struct NativeCopy {
-    pub show: &'static str,
-    pub hide: &'static str,
-    pub quit: &'static str,
     pub exit_title: &'static str,
     pub exit_message: &'static str,
-    pub hide_button: &'static str,
+    pub cancel_button: &'static str,
     pub quit_button: &'static str,
 }
 
@@ -46,30 +43,21 @@ impl UiLanguage {
     pub fn copy(self) -> NativeCopy {
         match self {
             Self::En => NativeCopy {
-                show: "Show application",
-                hide: "Hide to system tray",
-                quit: "Exit application",
                 exit_title: "Exit application",
-                exit_message: "Hide CLX to the system tray and keep it running, or exit the application completely?",
-                hide_button: "Hide to tray",
+                exit_message: "Exit CLX? All running terminals will stop.",
+                cancel_button: "Cancel",
                 quit_button: "Exit",
             },
             Self::Vi => NativeCopy {
-                show: "Hiện ứng dụng",
-                hide: "Ẩn xuống khay hệ thống",
-                quit: "Thoát ứng dụng",
                 exit_title: "Thoát ứng dụng",
-                exit_message: "Ẩn CLX xuống khay hệ thống để tiếp tục chạy, hay thoát hoàn toàn ứng dụng?",
-                hide_button: "Ẩn xuống khay",
+                exit_message: "Thoát CLX? Các terminal đang chạy sẽ dừng.",
+                cancel_button: "Hủy",
                 quit_button: "Thoát",
             },
             Self::Ko => NativeCopy {
-                show: "앱 표시",
-                hide: "시스템 트레이로 숨기기",
-                quit: "앱 종료",
                 exit_title: "앱 종료",
-                exit_message: "CLX를 시스템 트레이로 숨겨 계속 실행할까요, 아니면 앱을 완전히 종료할까요?",
-                hide_button: "트레이로 숨기기",
+                exit_message: "CLX를 종료할까요? 실행 중인 모든 터미널이 중지됩니다.",
+                cancel_button: "취소",
                 quit_button: "종료",
             },
         }
@@ -97,12 +85,9 @@ mod tests {
         for language in [UiLanguage::Vi, UiLanguage::Ko] {
             let copy = language.copy();
             for (localized, english) in [
-                (copy.show, en.show),
-                (copy.hide, en.hide),
-                (copy.quit, en.quit),
                 (copy.exit_title, en.exit_title),
                 (copy.exit_message, en.exit_message),
-                (copy.hide_button, en.hide_button),
+                (copy.cancel_button, en.cancel_button),
                 (copy.quit_button, en.quit_button),
             ] {
                 assert!(!localized.is_empty());

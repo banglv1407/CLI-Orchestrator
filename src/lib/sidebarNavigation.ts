@@ -43,6 +43,7 @@ export function loadSidebarOrder(storage: SidebarStorage = localStorage): Sideba
 export function loadVisibleSidebarTabs(storage: SidebarStorage = localStorage): SidebarTab[] {
   const saved = readTabs(storage, 'ai-cli-sidebar-visible-tabs');
   const visible = saved.length ? saved : [...DEFAULT_VISIBLE_SIDEBAR_TABS];
+  for (const tab of PINNED_SIDEBAR_TABS) if (!visible.includes(tab)) visible.push(tab);
   try {
     // Reveal the newly available feature once, then preserve explicit hide choices.
     if (storage.getItem(AI_CHAT_ADDED_KEY) !== 'true' && !visible.includes('ai-chat')) {

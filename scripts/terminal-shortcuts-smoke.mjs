@@ -33,8 +33,6 @@ try {
   const shim = vm.runInNewContext('`'+match[1]+'`');
   await call('Page.addScriptToEvaluateOnNewDocument',{source:shim+`
     localStorage.setItem('clx-ui-language','en');
-    localStorage.setItem('clx-mini-terminal-display-mode','title-only');
-    localStorage.setItem('ai-cli-right-panel-visible','true');
     const originalInvoke=__TAURI_INTERNALS__.invoke;
     let created=0;
     window.__shortcutCreates=[];
@@ -81,7 +79,7 @@ try {
       }
       return originalInvoke(command,args);
     };
-    window.__shortcutState=()=>({count:__shortcutCreates.length,active:document.querySelector('[data-mini-terminal-session][aria-current=true]')?.dataset.miniTerminalSession,
+    window.__shortcutState=()=>({count:__shortcutCreates.length,active:document.querySelector('[data-terminal-graph-node][aria-current=true]')?.dataset.terminalGraphNode,
       focused:document.activeElement?.classList.contains('xterm-helper-textarea')&&getComputedStyle(document.activeElement).visibility==='visible',
       inputs:__languageSmokeCalls.filter(c=>c.command==='send_cli_input').length});
   `});
@@ -128,11 +126,11 @@ try {
   await until(()=>evaluate(`__shortcutState().inputs===${beforeGameEnter+1}`),'hidden game mapper releases keyboard');
   report.cases.push('game key-binding capture cannot swallow Ctrl+Backquote or subsequent terminal Enter');
 
-  await evaluate('document.querySelector("[data-mini-terminal-session=shortcut-1]").dispatchEvent(new MouseEvent("click",{bubbles:true,ctrlKey:true}))');
+  await evaluate('document.querySelector("[data-terminal-graph-node=shortcut-1]").dispatchEvent(new MouseEvent("click",{bubbles:true,ctrlKey:true}))');
   await until(()=>evaluate('!!document.querySelector("[data-terminal-broadcast]")'),'group selected');
   await shortcut();
   assert.equal(await evaluate('!!document.querySelector("[data-terminal-broadcast]")'),false);
-  assert.equal(await evaluate('document.querySelectorAll("[data-mini-terminal-selected=true]").length'),1);
+  assert.equal(await evaluate('document.querySelectorAll("[data-terminal-map-selected=true]").length'),1);
   report.cases.push('creating a terminal clears the previous broadcast group and keeps the new session active');
 
   await evaluate('(()=>{const field=document.createElement("textarea");field.id="shortcut-blocker";document.body.append(field);field.focus();window.__blockedKeys=0;window.__lateBlocker=e=>{__blockedKeys++;e.stopImmediatePropagation()};window.addEventListener("keydown",__lateBlocker,true);})()');
@@ -186,9 +184,9 @@ try {
   // Verify 1: Ctrl+Tab cycles forward across all terminals and wraps around to first; Ctrl+Shift+Tab cycles backward
   await evaluate('document.querySelector("[data-terminal-shortcut-return]")?.click()');
   await shortcut();
-  const totalSessions = await evaluate('document.querySelectorAll("[data-mini-terminal-session]").length');
+  const totalSessions = await evaluate('document.querySelectorAll("[data-terminal-graph-node]").length');
   assert.ok(totalSessions >= 3, 'at least 3 terminals exist for cycle verification');
-  await evaluate('document.querySelector("[data-mini-terminal-session=shortcut-1]").click()');
+  await evaluate('document.querySelector("[data-terminal-graph-node=shortcut-1]").click()');
   await until(() => evaluate('__shortcutState().active==="shortcut-1"'), 'activate first terminal');
   await key('Tab', 'Tab', 9, 2);
   await until(() => evaluate('__shortcutState().active==="shortcut-2"'), 'Ctrl+Tab advances to second terminal');
@@ -200,19 +198,15 @@ try {
   await until(() => evaluate('__shortcutState().active==="shortcut-1"'), 'Ctrl+Tab wraps from last back to first');
   report.cases.push('Ctrl+Tab and Ctrl+Shift+Tab cycle terminals with wrap-around from end to start');
 
-  // Verify 2: Mini-terminal right-click context menu offers New, Reload, Toggle display, Config, Move panel
-  await evaluate('(()=>{const card=document.querySelector("[data-mini-terminal-session=shortcut-1]");const r=card.getBoundingClientRect();card.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:r.left+12,clientY:r.top+12}))})()');
-  await until(() => evaluate('!!document.querySelector("[data-context-menu-source=mini]")'), 'mini terminal context menu opens');
-  const miniActions = await evaluate('Array.from(document.querySelectorAll("[data-context-menu-source=mini] [data-mini-context-action]")).map(n=>n.dataset.miniContextAction)');
-  assert.deepEqual(miniActions, ['new', 'reload', 'toggle-display', 'config', 'move-panel', 'close']);
-  const beforeMiniNew = await evaluate('__shortcutState().count');
-  await evaluate('document.querySelector("[data-mini-context-action=new]").click()');
-  await until(() => evaluate(`__shortcutState().count===${beforeMiniNew + 1}`), 'mini context menu New creates terminal');
-  await evaluate('(()=>{const panel=document.querySelector("[data-mini-terminal-panel=right]");const r=panel.getBoundingClientRect();panel.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:r.left+8,clientY:r.bottom-8}))})()');
-  await until(() => evaluate('!!document.querySelector("[data-context-menu-source=mini]")'), 'mini panel background context menu opens');
-  await evaluate('document.querySelector("[data-mini-context-action=reload]").click()');
-  assert.equal(await evaluate('!!document.querySelector("[data-context-menu-source=mini]")'), false);
-  report.cases.push('mini-terminal right-click menu exposes new, reload, display mode, config, move panel, and close');
+  await evaluate('document.querySelector("[data-terminal-graph-node=shortcut-1]").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:600,clientY:500}))');
+  await until(() => evaluate('!!document.querySelector("[data-context-menu-source=map]")'), 'map context');
+  const actions = await evaluate('Array.from(document.querySelectorAll("[data-context-menu-source=map] [data-terminal-context-action]")).map(n=>n.dataset.terminalContextAction)');
+  assert.ok(actions.includes('linked') && actions.includes('paste') && actions.includes('close'));
+  const beforeLinkedNew = await evaluate('__shortcutState().count');
+  await evaluate('document.querySelector("[data-terminal-context-action=linked]").click()');
+  await until(async () => (await evaluate('__shortcutState().count')) === beforeLinkedNew + 1, 'map context creates a linked terminal');
+  assert.equal(await evaluate('!!document.querySelector("[data-mini-terminal-panel]")'), false);
+  report.cases.push('map context offers linked terminal creation, paste and close');
 
   // Verify 3: File editor search lets user type complete word continuously without losing focus or premature jump
   await evaluate('Array.from(document.querySelectorAll("span")).find(n=>n.textContent==="draft.txt").click()');

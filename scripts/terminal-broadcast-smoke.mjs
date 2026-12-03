@@ -3,22 +3,23 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 
 // Real React/xterm and trusted mouse/keyboard input; Tauri IPC is simulated.
 const directory = path.resolve('.temp/terminal-broadcast');
 await fs.mkdir(directory, { recursive: true });
 const profile = await fs.mkdtemp(path.join(directory, 'profile-'));
 const configPath = path.join(directory, 'vite.config.mjs');
+const outDir = path.join(profile, 'dist');
 await fs.writeFile(configPath, `import base from '../../vite.config.mjs';
 export default {
   ...base,
   plugins: [{name:'terminal-broadcast-observer',enforce:'pre',transform(code,id){
     if(id.split('?')[0].replaceAll('\\\\','/').endsWith('/src/components/TerminalPanel.tsx'))
-      return code.replace('handle = terminalRefs.current[session.id];','handle = terminalRefs.current[session.id]; window.__broadcastHandles = terminalRefs.current;')
+      return code.replace('function getVisibleTerminalLines(', "import { setLanguage as setTestLanguage } from '../i18n'; window.__setBroadcastLanguage = setTestLanguage; function getVisibleTerminalLines(")
+        .replace('handle = terminalRefs.current[session.id];','handle = terminalRefs.current[session.id]; window.__broadcastHandles = terminalRefs.current;')
         .replace('const multiSelectActive = selectedMiniIds.length > 1;', 'const multiSelectActive = selectedMiniIds.length > 1; (window.__broadcastTransitions ??= []).push({active:visibleSessionId,selected:selectedMiniSessionIds,live:[...runningSessionIds]});');
   }},...base.plugins],
-  optimizeDeps: {noDiscovery:false,include:['react','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','@xterm/xterm','@xterm/addon-fit','@xterm/addon-search']},
-  server: {...base.server,host:'127.0.0.1',port:5193,strictPort:true},
 };`);
 
 const processes = [];
@@ -34,7 +35,12 @@ async function until(read, description, timeout = 25000) {
 const report = { scope: 'Current React + installed xterm; simulated Tauri IPC; trusted selection/typing; clipboard-event fixture', cases: [], exceptions: [], console: [] };
 let socket, evaluate;
 try {
-  const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--config', configPath, '--configLoader', 'native'], { windowsHide: true, stdio: 'pipe' });
+  const viteBin = 'node_modules/vite/bin/vite.js';
+  const config = ['--config', configPath, '--configLoader', 'native', '--outDir', outDir];
+  const build = spawn(process.execPath, [viteBin, 'build', ...config], { windowsHide: true, stdio: 'inherit' });
+  processes.push(build);
+  assert.equal((await once(build, 'exit'))[0], 0, 'instrumented frontend build');
+  const vite = spawn(process.execPath, [viteBin, 'preview', ...config, '--host', '127.0.0.1', '--port', '5193', '--strictPort'], { windowsHide: true, stdio: 'pipe' });
   processes.push(vite);
   let viteLog = '';
   vite.stdout.on('data', data => { viteLog += data; });
@@ -92,28 +98,19 @@ try {
   await call('Emulation.setFocusEmulationEnabled', { enabled: true });
   await call('Page.addScriptToEvaluateOnNewDocument', { source: shim + `
     window.__smokeTerminalSessions = ${JSON.stringify(sessions)};
-    localStorage.setItem('ai-cli-right-panel-visible','true');
-    if (!localStorage.getItem('clx-mini-terminal-display-mode')) localStorage.setItem('clx-mini-terminal-display-mode','preview');
     localStorage.setItem('clx-ui-language','en');
     window.__broadcastState = () => ({
-      selected:Array.from(document.querySelectorAll('[data-mini-terminal-selected=true]'),node=>node.dataset.miniTerminalSession).sort(),
-      active:document.querySelector('[data-mini-terminal-session][aria-current=true]')?.dataset.miniTerminalSession,
+      selected:Array.from(document.querySelectorAll('[data-terminal-map-selected=true]'),node=>node.dataset.terminalGraphNode).sort(),
+      active:document.querySelector('[data-terminal-graph-node][aria-current=true]')?.dataset.terminalGraphNode,
       group:!!document.querySelector('[data-terminal-broadcast]'),
       input:__languageSmokeCalls.filter(c=>c.command==='send_cli_input').map(c=>c.args.request)
     });
   ` });
   await call('Page.navigate', { url: 'http://127.0.0.1:5193' });
-  const terminalsReady = () => evaluate('Object.keys(window.__broadcastHandles??{}).length===4 && document.querySelectorAll("[data-mini-terminal-session] .xterm").length===4');
-  try { await until(terminalsReady, 'four real main and mini terminals'); }
-  catch (error) {
-    // First-time Vite dependency discovery can invalidate the initial module
-    // graph before React mounts. Retry only that empty, exception-free page.
-    if (report.exceptions.length || await evaluate('!!document.querySelector("#root")?.textContent || __languageSmokeCalls.length>0')) throw error;
-    await call('Page.reload');
-    await until(terminalsReady, 'main and mini terminals after dependency discovery');
-  }
+  const terminalsReady = () => evaluate('Object.keys(window.__broadcastHandles??{}).length===4 && document.querySelectorAll("[data-terminal-graph-node] .xterm").length===4');
+  await until(terminalsReady, 'four main terminals and live cards');
   await pause(500);
-  const selector = id => `[data-mini-terminal-session=${id}]`;
+  const selector = id => `[data-terminal-graph-node=${id}] [data-terminal-map-drag-handle]`;
   const state = () => evaluate('__broadcastState()');
   const resetInput = () => evaluate('window.__languageSmokeCalls=window.__languageSmokeCalls.filter(c=>c.command!=="send_cli_input")');
   const focus = id => evaluate(`__broadcastHandles[${JSON.stringify(id)}].term.focus()`);
@@ -148,15 +145,15 @@ try {
     await evaluate(`(() => {const data=new DataTransfer();data.setData('text/plain',${JSON.stringify(text)});__broadcastHandles[${JSON.stringify(id)}].term.textarea.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));})()`);
     await pause(70);
   }
-  const order = await evaluate('Array.from(document.querySelectorAll("[data-mini-terminal-session]"),node=>[node.dataset.miniTerminalSession,node.closest("[data-mini-terminal-panel]").dataset.miniTerminalPanel])');
+  const order = await evaluate('Array.from(document.querySelectorAll("[data-terminal-graph-node]"),node=>node.dataset.terminalGraphNode)');
   await click(selector('multi-a'));
   await click(selector('multi-b'), 2);
   await click(selector('multi-bottom'), 2);
   assert.deepEqual((await state()).selected, ['multi-a','multi-b','multi-bottom']);
   assert.equal((await state()).group, true);
   assert.equal((await state()).active, 'multi-bottom');
-  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("[data-mini-terminal-session]"),node=>[node.dataset.miniTerminalSession,node.closest("[data-mini-terminal-panel]").dataset.miniTerminalPanel])'), order);
-  report.cases.push('trusted Ctrl-click across both panels selects three recipients without reordering/docking');
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("[data-terminal-graph-node]"),node=>node.dataset.terminalGraphNode)'), order);
+  report.cases.push('trusted Ctrl-click on map titles selects three recipients without moving cards');
 
   await resetInput();
   await focus('multi-bottom');
@@ -237,7 +234,7 @@ try {
   report.cases.push('focused/background DSR, focus reports and actual SGR mouse reports stay local to their source PTY');
 
   await resetInput();
-  await evaluate('__broadcastHandles["multi-bottom"].term.input("QUEUED",true);document.querySelector("[data-mini-terminal-session=multi-c]").click()');
+  await evaluate('__broadcastHandles["multi-bottom"].term.input("QUEUED",true);document.querySelector("[data-terminal-graph-node=multi-c]").click()');
   await expectInput(['multi-a','multi-b','multi-bottom'].map(id=>[id,'QUEUED']));
   assert.equal((await state()).group,false);
   await resetInput();
@@ -247,14 +244,12 @@ try {
   report.cases.push('plain selection restores single input; queued input retains the original recipients when selection changes');
 
   await resetInput();
-  await evaluate('document.querySelector("[data-mini-terminal-session=multi-b]").focus()');
+  await evaluate('document.querySelector("[data-terminal-graph-node=multi-b]").focus()');
   await key(' ',2);
-  await evaluate('document.querySelector("[data-mini-terminal-session=multi-bottom]").focus()');
+  await evaluate('document.querySelector("[data-terminal-graph-node=multi-bottom]").focus()');
   await key('Enter',2);
   assert.deepEqual((await state()).selected,['multi-b','multi-bottom','multi-c']);
   assert.equal((await state()).input.length,0);
-  await evaluate('localStorage.setItem("clx-mini-terminal-display-mode","title-only");window.dispatchEvent(new CustomEvent("clx-mini-terminal-config-changed",{detail:{displayMode:"title-only"}}));');
-  await until(()=>evaluate('document.querySelectorAll("[data-mini-terminal-session] .xterm").length===0'), 'title-only mode');
   assert.deepEqual((await state()).selected,['multi-b','multi-bottom','multi-c']);
   await click(selector('multi-c'),2);
   assert.deepEqual((await state()).selected,['multi-b','multi-bottom']);
@@ -262,10 +257,10 @@ try {
   await click(selector('multi-bottom'));
   await click(selector('multi-b'),2);
   await click(selector('multi-c'),2);
-  report.cases.push('Ctrl+Space/Enter and title-only Ctrl-click add/remove without PTY input; display mode preserves the group');
+  report.cases.push('Ctrl+Space/Enter and Ctrl-click change the group without sending PTY input');
 
   await click(selector('multi-c')+' button');
-  await until(()=>evaluate('!document.querySelector("[data-mini-terminal-session=multi-c]")'), 'close exact selected session');
+  await until(()=>evaluate('!document.querySelector("[data-terminal-graph-node=multi-c]")'), 'close exact selected session');
   assert.deepEqual((await state()).selected,['multi-b','multi-bottom']);
   const stopped = await evaluate('__languageSmokeCalls.filter(c=>c.command==="stop_cli").map(c=>c.args.request.sessionId)');
   assert.deepEqual(stopped,['multi-c']);
@@ -281,19 +276,19 @@ try {
   await click(selector('multi-a'),2);
   const catalog = JSON.parse(await fs.readFile('src/i18n/messages.json','utf8'));
   for (const [index,language] of ['en','vi','ko'].entries()) {
-    await evaluate(`(async()=>{const {setLanguage}=await import('/src/i18n/index.ts');setLanguage(${JSON.stringify(language)});})()`);
+    await evaluate(`__setBroadcastLanguage(${JSON.stringify(language)})`);
     await until(()=>evaluate(`document.documentElement.lang===${JSON.stringify(language)}`),'locale '+language);
     assert.equal(await evaluate('document.querySelector("[data-terminal-broadcast-count]").textContent'),catalog['{count} terminals selected'][index].replace('{count}','2'));
     assert.ok((await evaluate('document.querySelector("[data-terminal-broadcast]").textContent')).includes(catalog['Typing and pasting are sent to all selected terminals'][index]));
   }
-  await evaluate('(async()=>{const {setLanguage}=await import("/src/i18n/index.ts");setLanguage("vi")})()');
+  await evaluate('__setBroadcastLanguage("vi")');
   await fs.writeFile(path.join(directory,'multi-terminal-vi.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await click('[data-terminal-broadcast-clear]');
   assert.equal((await state()).group,false);
   await click(selector('multi-bottom'),2);
   assert.equal((await state()).group,true);
   await call('Page.reload');
-  await until(()=>evaluate('document.querySelectorAll("[data-mini-terminal-mode=title-only]").length===4'),'reload');
+  await until(()=>evaluate('document.querySelectorAll("[data-live-terminal-preview]").length===4'),'reload');
   assert.equal((await state()).group,false);
   report.cases.push('en/vi/ko group controls, clear selection, and reload without persisted broadcast recipients');
   assert.equal(report.exceptions.length,0,JSON.stringify(report.exceptions));

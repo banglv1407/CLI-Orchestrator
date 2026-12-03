@@ -29,7 +29,7 @@ try {
       return sessions.length===before.length+1;
     },'one native shell');
     const id=report.createdIds.at(-1);
-    await until(()=>evaluate(`document.querySelector('[data-mini-terminal-session="${id}"]')?.getAttribute('aria-current')==='true' && document.activeElement?.classList.contains('xterm-helper-textarea') && !document.activeElement.closest('[data-mini-terminal-session]') && getComputedStyle(document.activeElement).visibility==='visible'`),'new native terminal focus');
+    await until(()=>evaluate(`document.querySelector('[data-terminal-main-session="${id}"][data-terminal-main-active=true]')?.contains(document.activeElement) && document.activeElement?.classList.contains('xterm-helper-textarea') && getComputedStyle(document.activeElement).visibility==='visible'`),'new native terminal focus');
     return id;
   };
   await create(true);
@@ -37,7 +37,7 @@ try {
   const marker='CLX_SHORTCUT_NATIVE_OK_20261015';
   await browser.call('Input.insertText',{text:'echo '+marker});
   await key('Enter','Enter',13);
-  await until(()=>evaluate(`Array.from(document.querySelectorAll('.xterm-rows > div')).some(node=>!node.closest('[data-mini-terminal-session]')&&node.textContent.trim()===${JSON.stringify(marker)})`),'real shell output marker');
+  await until(()=>evaluate(`Array.from(document.querySelectorAll('.xterm-rows > div')).some(node=>node.closest('[data-terminal-main-session]')&&node.textContent.trim()===${JSON.stringify(marker)})`),'real shell output marker');
   report.cases.push('typed echo command executes through the real PTY and renders a separate output line');
   await evaluate('window.dispatchEvent(new CustomEvent("open-settings",{detail:"appearance"}))');
   await until(()=>evaluate('!!document.querySelector("#interface-language")'),'native Settings');

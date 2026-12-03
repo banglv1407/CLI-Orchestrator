@@ -81,33 +81,6 @@ const STORAGE_KEY_UI_ZOOM = 'clx-ui-zoom';
 const STORAGE_KEY_UI_FONT = 'clx-ui-font-family';
 const STORAGE_KEY_TERM_FONT_SIZE = 'clx-terminal-font-size';
 const STORAGE_KEY_TERM_FONT_FAMILY = 'clx-terminal-font-family';
-const STORAGE_KEY_MINI_TERM_DISPLAY = 'clx-mini-terminal-display-mode';
-const STORAGE_KEY_MINI_TERM_SCALE = 'clx-mini-terminal-scale';
-
-export type MiniTerminalDisplayMode = 'preview' | 'title-only';
-
-export function getMiniTerminalDisplayMode(): MiniTerminalDisplayMode {
-  return localStorage.getItem(STORAGE_KEY_MINI_TERM_DISPLAY) === 'title-only' ? 'title-only' : 'preview';
-}
-
-export function setMiniTerminalDisplayMode(mode: MiniTerminalDisplayMode): void {
-  const valid: MiniTerminalDisplayMode = mode === 'title-only' ? 'title-only' : 'preview';
-  try { localStorage.setItem(STORAGE_KEY_MINI_TERM_DISPLAY, valid); } catch { /* ignore */ }
-  window.dispatchEvent(new CustomEvent('clx-mini-terminal-config-changed', { detail: { displayMode: valid } }));
-}
-
-export function getMiniTerminalScale(): number {
-  const saved = localStorage.getItem(STORAGE_KEY_MINI_TERM_SCALE);
-  const parsed = saved ? parseFloat(saved) : 1.0;
-  return Number.isNaN(parsed) || parsed < 0.5 || parsed > 2.0 ? 1.0 : parsed;
-}
-
-export function setMiniTerminalScale(scale: number): void {
-  const clamped = Math.max(0.5, Math.min(2.0, Math.round(scale * 20) / 20));
-  try { localStorage.setItem(STORAGE_KEY_MINI_TERM_SCALE, clamped.toFixed(2).replace(/0$/, '')); } catch { /* ignore */ }
-  window.dispatchEvent(new CustomEvent('clx-mini-terminal-config-changed', { detail: { scale: clamped } }));
-}
-
 export function recordBaseWindowSize(width: number, height: number): void {
   if (width >= 900 && height >= 500) {
     localStorage.setItem(

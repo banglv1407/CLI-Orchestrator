@@ -1,6 +1,6 @@
 import { tFeedback as trFeedback, t as tr, useLocale } from '../i18n';
 import { showMessage } from '../lib/dialogs';
-import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { FitAddon } from '@xterm/addon-fit';
@@ -36,10 +36,6 @@ import { SshFileTransferDialog } from './SshFileTransferDialog';
 import {
   getTerminalFontSize,
   getTerminalFontFamily,
-  getMiniTerminalDisplayMode,
-  setMiniTerminalDisplayMode as saveMiniTerminalDisplayMode,
-  getMiniTerminalScale,
-  type MiniTerminalDisplayMode,
 } from '../lib/appearance';
 import { save } from '@tauri-apps/plugin-dialog';
 import { QuickAppsPanel } from './QuickAppsPanel';
@@ -56,6 +52,8 @@ import { WebBrowserPanel } from './WebBrowserPanel';
 import { WebMiniPanel } from './WebMiniPanel';
 import { TerminalGraph } from './TerminalGraph';
 import type { TerminalLinks } from '../lib/terminalLinks';
+import { TerminalPreviewStore, terminalPreviewFrame } from '../lib/terminalPreview';
+import { terminalType } from '../lib/terminalType';
 import { readWebMiniPreferences, writeWebMiniPreferences, webMiniVisible, type WebBrowserController, type WebMiniTab } from '../lib/webMini';
 import { useUiActive } from '../hooks/useUiActive';
 import { copyTerminalSelection, getTerminalSelectionText, type TerminalCopyMode } from '../lib/terminalClipboard';
@@ -70,41 +68,13 @@ import {
   type TerminalCommandPopupPhase,
 } from './TerminalCommandPopup';
 
-function MarqueeTitle({ text, title = text, className = "text-slate-300", fontSizeClass = "text-[8px]" }: { text: string; title?: string; className?: string; fontSizeClass?: string }) {
-  const isLong = text.length > 25;
-  if (!isLong) {
-    return (
-      <span className={`truncate max-w-[90%] font-mono font-semibold ${fontSizeClass} ${className}`} title={title}>
-        {text}
-      </span>
-    );
-  }
-  return (
-    <div className="cyber-marquee-container flex-1 max-w-[90%]" title={title}>
-      <div className={`cyber-marquee-track font-mono font-semibold ${fontSizeClass} ${className}`}>
-        <span>{text}</span>
-        <span style={{ paddingLeft: '24px' }}>{text}</span>
-        <span style={{ paddingLeft: '24px' }}></span>
-      </div>
-    </div>
-  );
-}
-
-function MiniTerminalTitleRow({ title, selected, onStop }: { title: string; selected: boolean; onStop: () => void }) {
-  return (
-    <div className="flex h-full min-w-0 items-center gap-2 px-2">
-      {selected && <span aria-hidden="true" className="shrink-0 text-cyber-electric">✓</span>}
-      <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-semibold text-slate-200" title={title}>{title}</span>
-      <button
-        type="button"
-        onMouseDown={(event) => event.stopPropagation()}
-        onClick={(event) => { event.stopPropagation(); onStop(); }}
-        title={tr("Stop / Close Session")}
-        aria-label={tr("Stop / Close Session")}
-        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] text-slate-500 transition hover:bg-rose-500/20 hover:text-rose-400 focus-visible:ring-1 focus-visible:ring-rose-400"
-      >✕</button>
-    </div>
-  );
+export interface TerminalContextMenu {
+  x: number;
+  y: number;
+  sessionId: string | null;
+  workingDir: string | null;
+  fromMap?: boolean;
+  preview?: Terminal;
 }
 
 interface TerminalPanelProps {
@@ -118,43 +88,36 @@ interface TerminalPanelProps {
   terminalLinks: TerminalLinks;
   onLinkTerminal: (child: string, parent: string | null) => void;
 
-  onReorderSessions: (draggedId: string, targetId: string) => void;
-  onMoveSessionToPanel: (sessionId: string, panel: 'bottom' | 'right') => void;
   activeMainView: string;
   nativeBrowserSuspended?: boolean;
   theme?: AppTheme;
   setTheme?: (theme: AppTheme) => void;
 
-  // Global context menu state lifted to Dashboard
-  contextMenu: { x: number; y: number; sessionId: string | null; workingDir: string | null; source?: 'main' | 'mini'; panel?: 'right' | 'bottom' } | null;
-  setContextMenu: (menu: { x: number; y: number; sessionId: string | null; workingDir: string | null; source?: 'main' | 'mini'; panel?: 'right' | 'bottom' } | null) => void;
+  contextMenu: TerminalContextMenu | null;
+  setContextMenu: (menu: TerminalContextMenu | null) => void;
 }
 
 interface TerminalHandle {
   term: Terminal;
   fit: FitAddon;
   search: SearchAddon;
-  miniTerm: Terminal | null;
   writeQueue: string[];
   writeQueueBytes: number;
   isWriting: boolean;
   isAtBottom: boolean;
   cleanupTitle: () => void;
   cleanupScroll: () => void;
-  cleanupMiniScroll: () => void;
   resizeQueue: TerminalResizeQueue;
   searchQuery: string;
   cleanupSearch: () => void;
 }
 
 const INPUT_FLUSH_MS = 16;
-const LINKED_TERMINAL_PANELS = ['right', 'bottom'] as const;
 const MOUNT_DELAY_MS = 50;
 const TERMINAL_FIT_DELAY_MS = 80;
 const MAX_TERMINAL_WRITE_QUEUE_BYTES = 2 * 1024 * 1024;
 const TERMINAL_FONT_FAMILY = 'Cascadia Mono, CaskaydiaCove Nerd Font, Fira Code, Consolas, "Segoe UI Symbol", monospace';
 const TUI_CLI_NAME_PATTERNS = ['codex', 'opencode', 'claude', 'gemini', 'aider'];
-const MINI_TERMINAL_SYNC_MS = 16;
 const COMMAND_POPUP_WIDTH = 420;
 const COMMAND_POPUP_ESTIMATED_HEIGHT = 360;
 const DEFAULT_WINDOWS_BASH_OVERRIDE: TerminalEnvironmentOverride = {
@@ -197,20 +160,6 @@ function getDefaultEnvironmentOverride(
     distroFamily: family,
     packageManager: family === 'rhel' ? 'dnf' : 'apt',
   };
-}
-
-function buildMiniTerminalSnapshot(term: Terminal): string {
-  const buffer = term.buffer.active;
-  const startLine = Math.max(0, buffer.baseY);
-  const rowCount = Math.max(1, term.rows);
-  let snapshot = '\x1b[?25l\x1b[2J';
-
-  for (let row = 0; row < rowCount; row += 1) {
-    const text = buffer.getLine(startLine + row)?.translateToString(true) ?? '';
-    snapshot += `\x1b[${row + 1};1H${text}`;
-  }
-
-  return snapshot;
 }
 
 function getVisibleTerminalLines(term: Terminal): string[] {
@@ -297,8 +246,6 @@ export function TerminalPanel({
   terminalLinks,
   onLinkTerminal,
 
-  onReorderSessions,
-  onMoveSessionToPanel,
   activeMainView,
   nativeBrowserSuspended = false,
   theme,
@@ -339,20 +286,6 @@ export function TerminalPanel({
   //  but we keep a ref so callbacks capture the latest value without stale closures)
   const visibleSessionIdRef = useRef<string | null>(null);
 
-  // ── Right Panel Toggle State ──
-  const [rightPanelVisible, setRightPanelVisible] = useState(() => {
-    return localStorage.getItem('ai-cli-right-panel-visible') === 'true';
-  });
-  useEffect(() => {
-    localStorage.setItem('ai-cli-right-panel-visible', String(rightPanelVisible));
-  }, [rightPanelVisible]);
-
-  const [miniTerminalDisplayMode, setMiniTerminalDisplayMode] = useState<MiniTerminalDisplayMode>(getMiniTerminalDisplayMode);
-  const miniTerminalTitleOnly = miniTerminalDisplayMode === 'title-only';
-  useEffect(() => {
-    try { localStorage.setItem('clx-mini-terminal-display-mode', miniTerminalDisplayMode); } catch { /* Keep the display choice usable. */ }
-  }, [miniTerminalDisplayMode]);
-
   // ── @ Mention Autocomplete State ──
   const [mentionActive, setMentionActive] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
@@ -372,7 +305,6 @@ export function TerminalPanel({
   const rgQueryRef = useRef('');
   const [rgResults, setRgResults] = useState<RipgrepMatch[]>([]);
   const [rgLoading, setRgLoading] = useState(false);
-  const [termDimensions, setTermDimensions] = useState<Record<string, { cols: number; rows: number }>>({});
   const [sessionTitles, setSessionTitles] = useState<Record<string, string>>({});
   const [agentSessionTitles, setAgentSessionTitles] = useState<Record<string, TerminalAgentSessionTitle>>({});
   const agentTitleRequestInFlight = useRef(false);
@@ -510,42 +442,19 @@ export function TerminalPanel({
     findTerminalText(handle.term, handle.search, query, direction, incremental);
   }, []);
 
-  // Custom Mouse Drag-to-Swap States and Handlers
-  const [activeDragId, setActiveDragId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const handleGlobalMouseUp = () => {
-      setActiveDragId(null);
-    };
-    window.addEventListener('mouseup', handleGlobalMouseUp);
-    return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
-  }, []);
-
-  useEffect(() => {
-    if (activeDragId) {
-      document.body.style.cursor = 'grabbing';
-      document.body.style.userSelect = 'none';
-    } else {
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    }
-    return () => {
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-  }, [activeDragId]);
   const terminalRefs = useRef<Record<string, TerminalHandle>>({});
+  const mapPreviewsRef = useRef<TerminalPreviewStore | null>(null);
+  if (!mapPreviewsRef.current) mapPreviewsRef.current = new TerminalPreviewStore((id, offset) => {
+    const source = terminalRefs.current[id]?.term;
+    return source ? terminalPreviewFrame(source, offset) : null;
+  });
+  const mapPreviews = mapPreviewsRef.current;
   const containerRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const miniContainerRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const inputBuffers = useRef<Record<string, string>>({});
   const inputTimers = useRef<Record<string, number>>({});
   const fitTimers = useRef<Record<string, number>>({});
   const pendingTerminalWrites = useRef<Record<string, string[]>>({});
   const pendingTerminalWritesBytes = useRef<Record<string, number>>({});
-  const miniSyncTimers = useRef<Record<string, number>>({});
-  const miniSyncInFlight = useRef<Record<string, boolean>>({});
-  const miniSyncDirty = useRef<Record<string, boolean>>({});
-  const miniSyncGeneration = useRef<Record<string, number>>({});
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const initializedRef = useRef<Record<string, boolean>>({});
   const containerToSessionRef = useRef<WeakMap<Element, string>>(new WeakMap());
@@ -597,25 +506,6 @@ export function TerminalPanel({
       y: e.clientY,
       sessionId,
       workingDir: activeSess?.workingDir ?? null,
-      source: 'main',
-    });
-  };
-
-  const handleMiniContextMenu = (
-    e: React.MouseEvent,
-    sessionId: string | null,
-    panel: 'right' | 'bottom',
-  ) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const targetSess = sessionId ? sessions.find((s) => s.id === sessionId) : null;
-    setContextMenu?.({
-      x: e.clientX,
-      y: e.clientY,
-      sessionId,
-      workingDir: targetSess?.workingDir ?? null,
-      source: 'mini',
-      panel,
     });
   };
 
@@ -683,7 +573,7 @@ export function TerminalPanel({
       if (handle.isAtBottom) {
         handle.term.scrollToBottom();
       }
-      scheduleMiniTerminalSync(sessionId);
+      mapPreviews.publish(sessionId);
 
       handle.isWriting = false;
 
@@ -1304,134 +1194,28 @@ export function TerminalPanel({
     inputTimers.current[sessionId] = window.setTimeout(() => flushInput(sessionId), INPUT_FLUSH_MS);
   }, [flushInput]);
 
-  const getUserInputTargets = useCallback((sourceId: string) => terminalInputTargets(
+  const getUserInputTargets = useCallback((sourceId: string, fromMap = false) => terminalInputTargets(
     sourceId,
-    sourceId === visibleSessionIdRef.current ? selectedMiniIdsRef.current : [],
+    fromMap || sourceId === visibleSessionIdRef.current ? selectedMiniIdsRef.current : [],
     new Set(sessionsRef.current.filter(session => session.status === 'running').map(session => session.id)),
   ), []);
 
-  const sendTerminalUserInput = useCallback((sourceId: string, data: string) => {
+  const sendTerminalUserInput = useCallback((sourceId: string, data: string, fromMap = false) => {
     // Resolve recipients now, before the 16ms batching timer. Changing selection
     // must never redirect input already typed to a different session.
-    for (const targetId of getUserInputTargets(sourceId)) queueTerminalInput(targetId, data);
+    for (const targetId of getUserInputTargets(sourceId, fromMap)) queueTerminalInput(targetId, data);
   }, [getUserInputTargets, queueTerminalInput]);
 
-  const pasteTerminalUserInput = useCallback((sourceId: string, text: string) => {
+  const pasteTerminalUserInput = useCallback((sourceId: string, text: string, fromMap = false) => {
+    if (!text) return;
     terminalRefs.current[sourceId]?.term.clearSelection();
-    for (const targetId of getUserInputTargets(sourceId)) {
+    for (const targetId of getUserInputTargets(sourceId, fromMap)) {
       const term = terminalRefs.current[targetId]?.term;
       queueTerminalInput(targetId, buildTerminalPasteInput(text,
         !!term?.modes.bracketedPasteMode && term.options.ignoreBracketedPasteMode !== true,
       ));
     }
   }, [getUserInputTargets, queueTerminalInput]);
-
-  // Track which DOM node each miniTerm was last opened on
-  const lastMiniMountNode = useRef<Record<string, HTMLDivElement | null>>({});
-
-  const createFreshMiniTerminal = useCallback((sessionId: string, handle: TerminalHandle) => {
-    // Dispose old miniTerm completely
-    handle.cleanupMiniScroll();
-    try { handle.miniTerm?.dispose(); } catch (_e) { /* ignore if already disposed */ }
-    miniSyncInFlight.current[sessionId] = false;
-    miniSyncDirty.current[sessionId] = false;
-    miniSyncGeneration.current[sessionId] =
-      (miniSyncGeneration.current[sessionId] ?? 0) + 1;
-
-    const newMiniTerm = new Terminal({
-      cursorBlink: false,
-      convertEol: false,
-      scrollback: 500,
-      fontFamily: getTerminalFontFamily(),
-      fontSize: getTerminalFontSize(),
-      cols: handle.term.cols,
-      rows: handle.term.rows,
-      disableStdin: true,
-      scrollOnUserInput: false,
-      theme: getTerminalTheme(),
-    });
-
-    handle.miniTerm = newMiniTerm;
-    handle.cleanupMiniScroll = () => {};
-
-    return { miniTerm: newMiniTerm };
-  }, []);
-
-  const syncMiniTerminalFromMain = useCallback((sessionId: string): void => {
-    const handle = terminalRefs.current[sessionId];
-    const miniTerm = handle?.miniTerm;
-    const mountNode = miniContainerRefs.current[sessionId];
-    if (!handle || !miniTerm || !miniTerm.element || !mountNode || !mountNode.isConnected) return;
-    if (miniSyncInFlight.current[sessionId]) {
-      miniSyncDirty.current[sessionId] = true;
-      return;
-    }
-
-    try {
-      if (
-        handle.term.cols > 0
-        && handle.term.rows > 0
-        && (miniTerm.cols !== handle.term.cols || miniTerm.rows !== handle.term.rows)
-      ) {
-        miniTerm.resize(handle.term.cols, handle.term.rows);
-      }
-
-      const snapshot = buildMiniTerminalSnapshot(handle.term);
-      const generation = miniSyncGeneration.current[sessionId] ?? 0;
-      miniSyncInFlight.current[sessionId] = true;
-      miniTerm.write(snapshot, () => {
-        if ((miniSyncGeneration.current[sessionId] ?? 0) !== generation) return;
-        miniSyncInFlight.current[sessionId] = false;
-        if (terminalRefs.current[sessionId]?.miniTerm === miniTerm) {
-          try {
-            miniTerm.refresh(0, Math.max(0, miniTerm.rows - 1));
-          } catch (_e) {}
-        }
-        if (miniSyncDirty.current[sessionId]) {
-          miniSyncDirty.current[sessionId] = false;
-          syncMiniTerminalFromMain(sessionId);
-        }
-      });
-    } catch (e) {
-      miniSyncInFlight.current[sessionId] = false;
-      console.error('Failed to sync mini terminal from main buffer:', e);
-    }
-  }, []);
-
-  const scheduleMiniTerminalSync = useCallback(
-    (sessionId: string, delay = MINI_TERMINAL_SYNC_MS) => {
-      const mountNode = miniContainerRefs.current[sessionId];
-      if (!mountNode || !mountNode.isConnected) return;
-      if (miniSyncTimers.current[sessionId] !== undefined) return;
-      miniSyncTimers.current[sessionId] = window.setTimeout(() => {
-        delete miniSyncTimers.current[sessionId];
-        syncMiniTerminalFromMain(sessionId);
-      }, delay);
-    },
-    [syncMiniTerminalFromMain],
-  );
-
-  const refreshMiniTerminalFromMain = useCallback((sessionId: string) => {
-    const handle = terminalRefs.current[sessionId];
-    if (!handle) return;
-    const mountNode = miniContainerRefs.current[sessionId];
-    if (!mountNode) return;
-
-    // Dispose and recreate for a clean state
-    const { miniTerm } = createFreshMiniTerminal(sessionId, handle);
-    miniTerm.open(mountNode);
-
-    mountNode.classList.add('mini-terminal-viewport');
-
-    scheduleMiniTerminalSync(sessionId, 0);
-
-    setTimeout(() => {
-      try {
-        miniTerm.scrollToBottom();
-        miniTerm.refresh(0, miniTerm.rows - 1);
-      } catch (_e) {}
-    }, MOUNT_DELAY_MS);
-  }, [createFreshMiniTerminal, scheduleMiniTerminalSync]);
 
   const fitTerminal = useCallback((sessionId: string): void => {
     if (sessionId !== visibleSessionIdRef.current) return;
@@ -1453,10 +1237,10 @@ export function TerminalPanel({
       try {
         handle.fit.fit();
         handle.term.refresh(0, handle.term.rows - 1);
-        scheduleMiniTerminalSync(sessionId);
+        mapPreviews.publish(sessionId);
       } catch (_e) {}
     }, TERMINAL_FIT_DELAY_MS);
-  }, [scheduleMiniTerminalSync]);
+  }, [mapPreviews]);
 
   const refreshMainTerminal = useCallback((sessionId: string) => {
     fitTerminal(sessionId);
@@ -1533,9 +1317,6 @@ export function TerminalPanel({
       if (handle) {
         if (handle.term) {
           handle.term.options.theme = termTheme;
-        }
-        if (handle.miniTerm) {
-          handle.miniTerm.options.theme = termTheme;
         }
       }
     });
@@ -1765,14 +1546,12 @@ export function TerminalPanel({
         search,
         searchQuery: '',
         cleanupSearch: () => { searchResultsListener.dispose(); cleanupSearchResize(); },
-        miniTerm: null,
         writeQueue: [],
         writeQueueBytes: 0,
         isWriting: false,
         isAtBottom: true,
         cleanupTitle: () => {},
         cleanupScroll: () => {},
-        cleanupMiniScroll: () => {},
         resizeQueue: new TerminalResizeQueue(
           (dim) => invoke('resize_cli', { request: { sessionId: session.id, rows: dim.rows, cols: dim.cols } }),
           console.error,
@@ -1797,18 +1576,7 @@ export function TerminalPanel({
 
       term.onResize((dim) => {
         handle!.resizeQueue.enqueue(dim);
-        // Keep the mini grid aligned, then mirror the authoritative parsed
-        // main buffer instead of feeding it a partial ANSI/TUI stream.
-        if (handle?.miniTerm) {
-          try {
-            handle.miniTerm.resize(dim.cols, dim.rows);
-            scheduleMiniTerminalSync(session.id);
-          } catch (_e) {}
-        }
-        setTermDimensions((prev) => {
-          if (prev[session.id]?.cols === dim.cols && prev[session.id]?.rows === dim.rows) return prev;
-          return { ...prev, [session.id]: { cols: dim.cols, rows: dim.rows } };
-        });
+        mapPreviews.publish(session.id);
       });
 
       term.loadAddon(new TerminalInputAddon((data, userInput) => {
@@ -1849,7 +1617,7 @@ export function TerminalPanel({
       openRg,
       closeRg,
       openTerminalCommandPopup,
-      scheduleMiniTerminalSync,
+      mapPreviews,
     ],
   );
 
@@ -1910,109 +1678,17 @@ export function TerminalPanel({
     [initializeSessionTerminal, fitTerminal],
   );
 
-  const ensureMiniTerminal = useCallback(
-    (session: SessionInfo, mountNode: HTMLDivElement | null) => {
-      if (!mountNode) {
-        return;
-      }
-
-      const handle = initializeSessionTerminal(session);
-
-      // If already attached to this exact DOM node, skip entirely.
-      // This prevents the "open() on every render" bug that clears content.
-      if (lastMiniMountNode.current[session.id] === mountNode) {
-        return;
-      }
-
-      // DOM node changed (drag-and-drop or first mount) — dispose and recreate miniTerm entirely
-      lastMiniMountNode.current[session.id] = mountNode;
-
-      const { miniTerm } = createFreshMiniTerminal(session.id, handle);
-      miniTerm.open(mountNode);
-
-      if (handle.term.cols > 0 && handle.term.rows > 0) {
-        try {
-          miniTerm.resize(handle.term.cols, handle.term.rows);
-        } catch (_e) {}
-      }
-
-      mountNode.classList.add('mini-terminal-viewport');
-
-      // Mirror the parsed main buffer. Replaying bounded raw ANSI history can
-      // start midway through an alternate-screen sequence and render blank.
-      scheduleMiniTerminalSync(session.id, 0);
-
-      // Delayed refresh to allow DOM layout to settle after mount
-      setTimeout(() => {
-        try {
-          miniTerm.scrollToBottom();
-          miniTerm.refresh(0, miniTerm.rows - 1);
-        } catch (_e) {}
-      }, MOUNT_DELAY_MS);
-
-      setTimeout(() => {
-        try {
-          miniTerm.scrollToBottom();
-          miniTerm.refresh(0, miniTerm.rows - 1);
-        } catch (_e) {}
-      }, 200);
-    },
-    [initializeSessionTerminal, createFreshMiniTerminal, scheduleMiniTerminalSync],
-  );
-
-  useEffect(() => {
-    if (!miniTerminalTitleOnly) return;
-    for (const [sessionId, handle] of Object.entries(terminalRefs.current)) {
-      handle.cleanupMiniScroll();
-      handle.cleanupMiniScroll = () => {};
-      try { handle.miniTerm?.dispose(); } catch { /* Ignore an already disposed preview. */ }
-      handle.miniTerm = null;
-      if (miniSyncTimers.current[sessionId] !== undefined) {
-        window.clearTimeout(miniSyncTimers.current[sessionId]);
-        delete miniSyncTimers.current[sessionId];
-      }
-      miniSyncGeneration.current[sessionId] = (miniSyncGeneration.current[sessionId] ?? 0) + 1;
-      miniSyncInFlight.current[sessionId] = false;
-      miniSyncDirty.current[sessionId] = false;
-      delete lastMiniMountNode.current[sessionId];
-    }
-  }, [miniTerminalTitleOnly]);
-
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      sessions.forEach((session) => {
-        const node = miniContainerRefs.current[session.id];
-        if (node) ensureMiniTerminal(session, node);
-      });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [sessions, ensureMiniTerminal]);
-
-  useEffect(() => {
-    if (!rightPanelVisible) return;
-    const timer = setTimeout(() => {
-      sessions.forEach((session) => {
-        if ((session.panel ?? 'right') === 'right') {
-          refreshMiniTerminalFromMain(session.id);
-        }
-      });
-    }, 320);
-    return () => clearTimeout(timer);
-  }, [rightPanelVisible, sessions, refreshMiniTerminalFromMain]);
-
   useEffect(() => {
     sessions.forEach((session) => {
       ensureTerminal(session, containerRefs.current[session.id]);
-      const miniNode = miniContainerRefs.current[session.id];
-      if (miniNode) ensureMiniTerminal(session, miniNode);
     });
 
     const existingIds = Object.keys(terminalRefs.current);
     existingIds.forEach((sessionId) => {
       if (!sessions.some((session) => session.id === sessionId)) {
+        mapPreviews.remove(sessionId);
         terminalRefs.current[sessionId].cleanupTitle();
         terminalRefs.current[sessionId].cleanupScroll();
-        terminalRefs.current[sessionId].cleanupMiniScroll();
         terminalRefs.current[sessionId].cleanupSearch();
         terminalRefs.current[sessionId].resizeQueue.dispose();
         if (fitTimers.current[sessionId] !== undefined) {
@@ -2021,25 +1697,15 @@ export function TerminalPanel({
         }
         try { terminalRefs.current[sessionId].search.dispose(); } catch (_e) {}
         terminalRefs.current[sessionId].term.dispose();
-        terminalRefs.current[sessionId].miniTerm?.dispose();
         terminalRefs.current[sessionId].writeQueue = [];
         terminalRefs.current[sessionId].writeQueueBytes = 0;
         terminalRefs.current[sessionId].isWriting = false;
         delete terminalRefs.current[sessionId];
         delete containerRefs.current[sessionId];
-        delete miniContainerRefs.current[sessionId];
         delete inputBuffers.current[sessionId];
         delete pendingTerminalWrites.current[sessionId];
         delete pendingTerminalWritesBytes.current[sessionId];
-        if (miniSyncTimers.current[sessionId] !== undefined) {
-          window.clearTimeout(miniSyncTimers.current[sessionId]);
-          delete miniSyncTimers.current[sessionId];
-        }
-        delete miniSyncInFlight.current[sessionId];
-        delete miniSyncDirty.current[sessionId];
-        delete miniSyncGeneration.current[sessionId];
         delete initializedRef.current[sessionId];
-        delete lastMiniMountNode.current[sessionId];
         if (inputTimers.current[sessionId]) {
           window.clearTimeout(inputTimers.current[sessionId]);
           delete inputTimers.current[sessionId];
@@ -2056,7 +1722,7 @@ export function TerminalPanel({
       const next = Object.fromEntries(Object.entries(current).filter(([id]) => sessionIds.has(id)));
       return Object.keys(next).length === Object.keys(current).length ? current : next;
     });
-  }, [ensureTerminal, ensureMiniTerminal, rightPanelVisible, sessions]);
+  }, [ensureTerminal, mapPreviews, sessions]);
 
   useEffect(() => {
     let isCancelled = false;
@@ -2216,16 +1882,13 @@ export function TerminalPanel({
       Object.values(inputTimers.current).forEach((timer) => window.clearTimeout(timer));
       Object.values(fitTimers.current).forEach((timer) => window.clearTimeout(timer));
       if (searchFocusFrameRef.current !== null) window.cancelAnimationFrame(searchFocusFrameRef.current);
-      Object.values(miniSyncTimers.current).forEach((timer) => window.clearTimeout(timer));
       Object.values(terminalRefs.current).forEach((item) => {
         item.cleanupTitle();
         item.cleanupScroll();
-        item.cleanupMiniScroll();
         item.cleanupSearch();
         item.resizeQueue.dispose();
         try { item.search.dispose(); } catch (_e) {}
         item.term.dispose();
-        item.miniTerm?.dispose();
         item.writeQueue = [];
         item.writeQueueBytes = 0;
         item.isWriting = false;
@@ -2236,12 +1899,8 @@ export function TerminalPanel({
       fitTimers.current = {};
       pendingTerminalWrites.current = {};
       pendingTerminalWritesBytes.current = {};
-      miniSyncTimers.current = {};
-      miniSyncInFlight.current = {};
-      miniSyncDirty.current = {};
-      miniSyncGeneration.current = {};
       containerRefs.current = {};
-      miniContainerRefs.current = {};
+      mapPreviews.dispose();
       initializedRef.current = {};
       resizeObserverRef.current?.disconnect();
       resizeObserverRef.current = null;
@@ -2257,10 +1916,6 @@ export function TerminalPanel({
         if (handle?.term) {
           handle.term.options.fontSize = fontSize;
           handle.term.options.fontFamily = fontFamily;
-          if (handle.miniTerm) {
-            handle.miniTerm.options.fontSize = fontSize;
-            handle.miniTerm.options.fontFamily = fontFamily;
-          }
         }
       }
       if (visibleSessionIdRef.current) fitTerminal(visibleSessionIdRef.current);
@@ -2268,47 +1923,16 @@ export function TerminalPanel({
     const handleAppearanceChange = () => {
       if (visibleSessionIdRef.current) fitTerminal(visibleSessionIdRef.current);
     };
-    const handleMiniConfigChange = () => {
-      setMiniTerminalDisplayMode(getMiniTerminalDisplayMode());
-      setMiniTerminalScale(getMiniTerminalScale());
-    };
     window.addEventListener('clx-terminal-font-changed', handleFontChange);
     window.addEventListener('clx-appearance-changed', handleAppearanceChange);
-    window.addEventListener('clx-mini-terminal-config-changed', handleMiniConfigChange);
     return () => {
       window.removeEventListener('clx-terminal-font-changed', handleFontChange);
       window.removeEventListener('clx-appearance-changed', handleAppearanceChange);
-      window.removeEventListener('clx-mini-terminal-config-changed', handleMiniConfigChange);
     };
   }, [fitTerminal]);
 
-  const cliSessions = useMemo(
-    () => sessions.filter(s => (s.panel ?? 'right') === 'right'),
-    [sessions]
-  );
-  const sshSessions = useMemo(
-    () => sessions.filter(s => (s.panel ?? 'right') === 'bottom'),
-    [sessions]
-  );
-
   const activeSession = sessions.find((s) => s.id === visibleSessionId);
   const activeSessionUsesNestedTui = isNestedTuiCli(activeSession);
-
-  const [miniTerminalScale, setMiniTerminalScale] = useState<number>(getMiniTerminalScale);
-
-  // Dynamic height and scale calculation to ensure up to 10 sessions fit on a single screen without scrolling!
-  const thumbSizes = useMemo(() => {
-    const baseHeight = 110;
-    const baseWidth = 176;
-    const baseScale = 0.275;
-    const baseContainer = 204;
-    return {
-      cardHeight: Math.round(baseHeight * miniTerminalScale),
-      cardWidth: Math.round(baseWidth * miniTerminalScale),
-      scale: baseScale * miniTerminalScale,
-      containerWidth: Math.round(baseContainer * miniTerminalScale)
-    };
-  }, [miniTerminalScale]);
 
   const canInsertTerminalCommand = (() => {
     if (!terminalCommandPopup?.suggestion) return false;
@@ -2664,6 +2288,7 @@ export function TerminalPanel({
                   <div
                     key={`main-${session.id}`}
                     data-terminal-main-session={session.id}
+                    data-terminal-main-active={visibleSessionId === session.id}
                     style={{
                       position: 'absolute',
                       left: (activeMainView === 'terminal' && visibleSessionId === session.id) ? 0 : '-9999px',
@@ -2763,371 +2388,51 @@ export function TerminalPanel({
             )}
 
             {activeMainView === 'terminal' && <TerminalGraph
-              sessions={sessions.filter(s => s.status === 'running')}
+              sessions={sessions.filter(s => s.status !== 'loading')}
               links={terminalLinks}
               activeId={visibleSessionId}
+              selectedIds={selectedMiniIds}
+              previews={mapPreviews}
+              typeFor={session => terminalType(session, sessionTitles[session.id], agentSessionTitles[session.id]?.agent)}
+              onPreviewFocus={id => {
+                if (selectedMiniIdsRef.current.length > 1 && selectedMiniIdsRef.current.includes(id)) onSelectSession(id);
+                else selectMiniSession(id, false);
+              }}
+              onInput={(id, data) => sendTerminalUserInput(id, data, true)}
+              onPaste={(id, text) => pasteTerminalUserInput(id, text, true)}
+              onStop={onStopSession}
               titleFor={session => getMiniTerminalTitle(session, sessionTitles[session.id], agentSessionTitles[session.id])}
               onSelect={(id, additive) => {
                 selectMiniSession(id, additive);
                 if (!additive) window.dispatchEvent(new CustomEvent('focus-active-terminal', { detail: { sessionId: id } }));
               }}
               onLink={onLinkTerminal}
-              onContextMenu={(event, session) => handleMiniContextMenu(event, session.id, session.panel ?? 'right')}
+              onContextMenu={(event, session, preview) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setContextMenu({
+                  x: event.clientX,
+                  y: event.clientY,
+                  sessionId: session.id,
+                  workingDir: session.workingDir ?? null,
+                  fromMap: true,
+                  preview,
+                });
+              }}
             />}
 
-            {/* Bottom: SSH Consoles Tray */}
-            {(sshSessions.length > 0 || !!activeDragId) && (
-              <div 
-                onMouseEnter={() => {
-                  if (activeDragId) {
-                    const sess = sessions.find(s => s.id === activeDragId);
-                    const currentPanel = sess?.panel || 'right';
-                    if (currentPanel !== 'bottom') {
-                      onMoveSessionToPanel?.(activeDragId, 'bottom');
-                    }
-                  }
-                }}
-                data-mini-terminal-panel="bottom"
-                onContextMenu={(e) => handleMiniContextMenu(e, null, 'bottom')}
-                style={{ height: miniTerminalTitleOnly ? '56px' : sshSessions.length === 0 ? `${Math.round(76 * miniTerminalScale)}px` : `${thumbSizes.cardHeight + 28}px` }}
-                className="shrink-0 border-t border-cyber-line/50 bg-[#070b16] px-3 py-2 flex flex-col overflow-hidden select-none transition-all duration-300"
-              >
-                {sshSessions.length === 0 ? (
-                  <div className="flex-1 border-2 border-dashed border-cyber-electric/30 hover:border-cyber-electric/70 rounded-lg flex items-center justify-center text-[10px] text-cyber-electric/80 font-mono italic p-3 animate-pulse transition-colors">{tr("⚡ Drag here to dock CMD sessions at the bottom")}</div>
-                ) : (
-                  <div className="flex-1 flex gap-3 overflow-x-auto overflow-y-hidden justify-start items-center scrollbar-thin pb-1">
-                    {sshSessions.map((session, idx) => {
-                      const isActive = visibleSessionId === session.id;
-                      const isSelected = selectedMiniIds.length ? selectedMiniIds.includes(session.id) : isActive;
-                      const isDragging = activeDragId === session.id;
-                      const miniTitle = getMiniTerminalTitle(session, sessionTitles[session.id], agentSessionTitles[session.id]);
-                      return (
-                        <Fragment key={`ssh-thumb-${session.id}`}>
-                        {idx > 0 && (
-                          <div className="w-px self-stretch bg-gradient-to-b from-transparent via-cyber-electric/35 to-transparent shrink-0" aria-hidden="true" />
-                        )}
-                        <div
-                          data-mini-terminal-session={session.id}
-                          data-mini-terminal-mode={miniTerminalDisplayMode}
-                          data-mini-terminal-selected={isSelected}
-                          role="button"
-                          tabIndex={0}
-                          aria-pressed={isSelected}
-                          aria-current={isActive ? 'true' : undefined}
-                          aria-description={tr("Ctrl+click to select multiple terminals")}
-                          onKeyDown={(event) => {
-                            if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-                              event.preventDefault();
-                              if (!event.repeat) selectMiniSession(session.id, event.ctrlKey || event.metaKey);
-                            }
-                          }}
-                          onClick={(event) => selectMiniSession(session.id, event.ctrlKey || event.metaKey)}
-                          onContextMenu={(e) => handleMiniContextMenu(e, session.id, 'bottom')}
-                          onMouseDown={(e) => {
-                            if (e.button !== 0 || e.ctrlKey || e.metaKey || (e.target as HTMLElement).closest('button')) return;
-                            setActiveDragId(session.id);
-                          }}
-                          onMouseEnter={(event) => {
-                            if (!event.ctrlKey && !event.metaKey && activeDragId && activeDragId !== session.id) {
-                              onReorderSessions?.(activeDragId, session.id);
-                            }
-                          }}
-                          title={miniTitle}
-                          style={{ 
-                            width: miniTerminalTitleOnly ? '220px' : `${thumbSizes.cardWidth}px`,
-                            height: miniTerminalTitleOnly ? '36px' : `${thumbSizes.cardHeight}px`,
-                            userSelect: 'none',
-                            WebkitUserDrag: 'none'
-                          } as React.CSSProperties}
-                          className={`relative flex flex-col rounded-lg border-2 overflow-hidden transition-all duration-200 shrink-0 cursor-grab active:cursor-grabbing ${isActive && multiSelectActive ? 'ring-1 ring-white/50' : ''} ${
-                            isDragging 
-                              ? 'opacity-30 border-cyber-neon shadow-neon-sm scale-105' 
-                              : isSelected
-                                ? 'border-cyber-electric shadow-neon-blue-sm bg-cyber-electric/5' 
-                                : 'border-cyber-line/50 hover:border-cyber-electric/80 bg-[#0a0f1f] hover:shadow-neon-blue-sm'
-                          }`}
-                        >
-                          {miniTerminalTitleOnly ? (
-                            <MiniTerminalTitleRow title={miniTitle} selected={isSelected && multiSelectActive} onStop={() => onStopSession(session.id)} />
-                          ) : (
-                          <>
-                          {/* Agent/session title bar — above the mini terminal */}
-                          <div
-                            className="shrink-0 flex items-center gap-1 bg-black/55 border-b border-cyber-electric/25 px-1.5 select-none"
-                            style={{ height: '14px' }}
-                          >
-                            <span className="text-[7px] shrink-0">📁</span>
-                            {isSelected && multiSelectActive && <span aria-hidden="true" className="text-[9px] text-cyber-electric">✓</span>}
-                            <MarqueeTitle
-                              text={miniTitle}
-                              className="text-cyber-electric"
-                              fontSizeClass="text-[7px]"
-                            />
-                          </div>
-                          {/* Terminal area — flex-1, no overlay */}
-                          <div className="flex-1 relative min-h-0">
-                            {/* Live scaled view */}
-                            {(() => {
-                              const mainRows = termDimensions[session.id]?.rows || terminalRefs.current[session.id]?.term?.rows || 24;
-                              const vHeight = Math.max(400, Math.round(mainRows * 17.5));
-                              return (
-                                <div 
-                                  style={{ 
-                                    transform: `scale(${thumbSizes.scale})`, 
-                                    width: '640px', 
-                                    height: `${vHeight}px`,
-                                  }}
-                                  className="absolute origin-top-left top-0 left-0 pointer-events-none mini-terminal-viewport"
-                                >
-                                  <div
-                                    ref={(node) => {
-                                      miniContainerRefs.current[session.id] = node;
-                                      if (node) {
-                                        containerToSessionRef.current.set(node, session.id);
-                                        ensureMiniTerminal(session, node);
-                                      }
-                                    }}
-                                    className="h-full w-full"
-                                  />
-                                </div>
-                              );
-                            })()}
-
-                            {/* Quick Close button */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onStopSession(session.id);
-                              }}
-                              style={{
-                                width: thumbSizes.cardHeight < 70 ? '14px' : '18px',
-                                height: thumbSizes.cardHeight < 70 ? '14px' : '18px',
-                                fontSize: thumbSizes.cardHeight < 70 ? '7px' : '9px',
-                              }}
-                              className="absolute top-1 right-1 z-30 flex items-center justify-center rounded bg-rose-500/80 hover:bg-rose-600 text-white transition font-bold opacity-75 hover:opacity-100 shadow-sm"
-                              title={tr("Stop / Close Session")}
-                            >
-                              ✕
-                            </button>
-                          </div>
-
-                          {/* Info bar — below terminal, not overlay */}
-                          {thumbSizes.cardHeight >= 70 && (
-                            <div className="shrink-0 bg-[#0a0f1f]/90 border-t border-cyber-line/20 px-2 py-1 flex items-center justify-between text-[8px]">
-                              <MarqueeTitle text={`${session.cliName} - ${session.workingDir || ''}`} title={miniTitle} className="text-cyber-electric" />
-                              <span className="font-mono text-[7px] px-1 rounded bg-[#0a0f1f]/80 border border-cyber-line text-slate-400 select-none">
-                                {session.id.substring(0, 4)}
-                              </span>
-                            </div>
-                          )}
-                          </>
-                          )}
-                        </div>
-                        </Fragment>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
             {miniWebBottom}
           </div>
 
-          {/* Right live scaled session thumbnails panel */}
-          {/* Right live scaled session thumbnails panel */}
-          {(cliSessions.length >= 1 || !!activeDragId) && (
-            <>
-              {/* Expand tab — visible only when panel is collapsed */}
-              {!rightPanelVisible && (
-                <button
-                  type="button"
-                  onClick={() => setRightPanelVisible(true)}
-                  className="absolute right-0 top-1/2 -translate-y-1/2 z-20 flex h-14 w-5 items-center justify-center rounded-l border border-l-0 border-cyber-neon/50 bg-[#0a0f1f]/90 text-cyber-neon hover:bg-cyber-neon hover:text-black transition cursor-pointer select-none font-bold text-[10px]"
-                  title={tr("Show Right Panel")}
-                >
-                  ◀
-                </button>
-              )}
-              <div 
-                data-mini-terminal-panel="right"
-                onContextMenu={(e) => handleMiniContextMenu(e, null, 'right')}
-                style={{ width: rightPanelVisible ? (miniTerminalTitleOnly ? '252px' : `${thumbSizes.containerWidth}px`) : '0px' }}
-                onMouseEnter={() => {
-                  if (activeDragId) {
-                    const sess = sessions.find(s => s.id === activeDragId);
-                    const currentPanel = sess?.panel || 'right';
-                    if (currentPanel !== 'right') {
-                      onMoveSessionToPanel?.(activeDragId, 'right');
-                    }
-                  }
-                }}
-                className={`h-full border-cyber-line bg-cyber-base/40 flex flex-col gap-1.5 shrink-0 select-none overflow-hidden transition-all duration-300 ease-in-out ${
-                  rightPanelVisible ? 'border-l px-3 py-2 opacity-100' : 'border-l-0 p-0 opacity-0'
-                }`}
-              >
-                <div className="flex items-center justify-end -mr-1">
-                  <button
-                    type="button"
-                    onClick={() => setRightPanelVisible(false)}
-                    title={tr("Collapse panel")}
-                    className="flex items-center justify-center w-5 h-5 text-[10px] text-slate-500 hover:text-cyber-neon hover:bg-white/5 rounded transition shrink-0"
-                  >
-                    ▶
-                  </button>
-                </div>
-              
-              {cliSessions.length === 0 ? (
-                <div className="flex-1 border-2 border-dashed border-cyber-neon/30 hover:border-cyber-neon/70 rounded-lg flex items-center justify-center text-[10px] text-cyber-neon/80 font-mono italic p-4 text-center animate-pulse transition-colors">{tr("👾 Drag here to dock AI Agents on the right")}</div>
-              ) : (
-                <div className="flex-1 flex flex-col gap-2 overflow-y-auto overflow-x-hidden scrollbar-thin justify-start items-center w-full">
-                  {cliSessions.map((session, idx) => {
-                    const isActive = visibleSessionId === session.id;
-                    const isSelected = selectedMiniIds.length ? selectedMiniIds.includes(session.id) : isActive;
-                    const isDragging = activeDragId === session.id;
-                    const miniTitle = getMiniTerminalTitle(session, sessionTitles[session.id], agentSessionTitles[session.id]);
-                    return (
-                      <Fragment key={`thumb-${session.id}`}>
-                      {idx > 0 && (
-                        <div className="h-px w-full bg-gradient-to-r from-transparent via-cyber-neon/30 to-transparent shrink-0" aria-hidden="true" />
-                      )}
-                      <div
-                        data-mini-terminal-session={session.id}
-                        data-mini-terminal-mode={miniTerminalDisplayMode}
-                        data-mini-terminal-selected={isSelected}
-                        role="button"
-                        tabIndex={0}
-                        aria-pressed={isSelected}
-                        aria-current={isActive ? 'true' : undefined}
-                        aria-description={tr("Ctrl+click to select multiple terminals")}
-                        onKeyDown={(event) => {
-                          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-                            event.preventDefault();
-                            if (!event.repeat) selectMiniSession(session.id, event.ctrlKey || event.metaKey);
-                          }
-                        }}
-                        onClick={(event) => selectMiniSession(session.id, event.ctrlKey || event.metaKey)}
-                        onContextMenu={(e) => handleMiniContextMenu(e, session.id, 'right')}
-                        onMouseDown={(e) => {
-                          if (e.button !== 0 || e.ctrlKey || e.metaKey || (e.target as HTMLElement).closest('button')) return;
-                          setActiveDragId(session.id);
-                        }}
-                        onMouseEnter={(event) => {
-                          if (!event.ctrlKey && !event.metaKey && activeDragId && activeDragId !== session.id) {
-                            onReorderSessions?.(activeDragId, session.id);
-                          }
-                        }}
-                        title={miniTitle}
-                        style={{ 
-                          width: miniTerminalTitleOnly ? '100%' : `${thumbSizes.cardWidth}px`,
-                          height: miniTerminalTitleOnly ? '36px' : `${thumbSizes.cardHeight}px`,
-                          userSelect: 'none',
-                          WebkitUserDrag: 'none'
-                        } as React.CSSProperties}
-                        className={`relative flex flex-col rounded-lg border-2 overflow-hidden transition-all duration-200 shrink-0 cursor-grab active:cursor-grabbing ${isActive && multiSelectActive ? 'ring-1 ring-white/50' : ''} ${
-                          isDragging 
-                            ? 'opacity-30 border-cyber-neon shadow-neon-sm scale-105' 
-                            : isSelected
-                              ? 'border-cyber-neon shadow-neon-sm bg-cyber-neon/5' 
-                              : 'border-cyber-line/50 hover:border-cyber-electric/80 bg-[#0a0f1f] hover:shadow-neon-blue-sm'
-                        }`}
-                      >
-                        {miniTerminalTitleOnly ? (
-                          <MiniTerminalTitleRow title={miniTitle} selected={isSelected && multiSelectActive} onStop={() => onStopSession(session.id)} />
-                        ) : (
-                        <>
-                        {/* Agent/session title bar — above the mini terminal */}
-                        <div
-                          className="shrink-0 flex items-center gap-1 bg-black/55 border-b border-cyber-neon/25 px-1.5 select-none"
-                          style={{ height: '14px' }}
-                        >
-                          <span className="text-[7px] shrink-0">📁</span>
-                          {isSelected && multiSelectActive && <span aria-hidden="true" className="text-[9px] text-cyber-electric">✓</span>}
-                          <MarqueeTitle
-                            text={miniTitle}
-                            className="text-slate-200"
-                            fontSizeClass="text-[7px]"
-                          />
-                        </div>
-                        {/* Terminal area — flex-1, no overlay */}
-                        <div className="flex-1 relative min-h-0">
-                          {/* Live scaled view */}
-                          {(() => {
-                            const mainRows = termDimensions[session.id]?.rows || terminalRefs.current[session.id]?.term?.rows || 24;
-                            const vHeight = Math.max(400, Math.round(mainRows * 17.5));
-                            return (
-                              <div 
-                                style={{ 
-                                  transform: `scale(${thumbSizes.scale})`, 
-                                  width: '640px', 
-                                  height: `${vHeight}px`,
-                                }}
-                                className="absolute origin-top-left top-0 left-0 pointer-events-none mini-terminal-viewport"
-                              >
-                                <div
-                                  ref={(node) => {
-                                    miniContainerRefs.current[session.id] = node;
-                                    if (node) {
-                                      containerToSessionRef.current.set(node, session.id);
-                                      ensureMiniTerminal(session, node);
-                                    }
-                                  }}
-                                  className="h-full w-full"
-                                />
-                              </div>
-                            );
-                          })()}
-
-                          {/* Quick Close button */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onStopSession(session.id);
-                            }}
-                            style={{
-                              width: thumbSizes.cardHeight < 70 ? '14px' : '18px',
-                              height: thumbSizes.cardHeight < 70 ? '14px' : '18px',
-                              fontSize: thumbSizes.cardHeight < 70 ? '7px' : '9px',
-                            }}
-                            className="absolute top-1 right-1 z-30 flex items-center justify-center rounded bg-rose-500/80 hover:bg-rose-600 text-white transition font-bold opacity-75 hover:opacity-100 shadow-sm"
-                            title={tr("Stop / Close Session")}
-                          >
-                            ✕
-                          </button>
-                        </div>
-
-                        {/* Info bar — below terminal, not overlay */}
-                        {thumbSizes.cardHeight >= 70 && (
-                          <div className="shrink-0 bg-[#0a0f1f]/90 border-t border-cyber-line/20 px-2 py-1 flex items-center justify-between text-[8px]">
-                            <MarqueeTitle text={`${session.cliName} - ${session.workingDir || ''}`} title={miniTitle} className="text-slate-300" />
-                            <span className="font-mono text-[7px] px-1 rounded bg-[#0a0f1f]/80 border border-cyber-line text-slate-400 select-none">
-                              {session.id.substring(0, 4)}
-                            </span>
-                          </div>
-                        )}
-                        </>
-                        )}
-                      </div>
-                      </Fragment>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </>
-          )}
           {miniWebRight}
         </div>
 
       {/* Cyberpunk Right-click Context Menu — lifted state from Dashboard */}
       {contextMenu && (
         <div
-          data-context-menu-source={contextMenu.source ?? 'main'}
+          data-context-menu-source={contextMenu.fromMap ? 'map' : 'main'}
           style={(() => {
-            const menuHeight = contextMenu.source === 'mini'
-              ? (contextMenu.sessionId ? 460 : 180)
-              : 520;
+            const menuHeight = 520;
             const pos = getContextMenuPosition(contextMenu.x, contextMenu.y, 252, Math.min(menuHeight, window.innerHeight - 16));
             return { top: `${pos.y}px`, left: `${pos.x}px` };
           })()}
@@ -3135,17 +2440,14 @@ export function TerminalPanel({
           onClick={(e) => e.stopPropagation()}
           onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
         >
-          {contextMenu.sessionId && <>
-            {LINKED_TERMINAL_PANELS.map(panel => <button key={panel} type="button" data-terminal-context-action={`linked-${panel}`}
+          {contextMenu.sessionId && runningSessionIds.has(contextMenu.sessionId) && <>
+            <button type="button" data-terminal-context-action="linked"
               onClick={() => {
-                const parent = contextMenu.sessionId;
                 setContextMenu(null);
-                window.dispatchEvent(new CustomEvent(NEW_TERMINAL_EVENT, { detail: { panel, parentSessionId: parent } }));
-                if (panel === 'right') setRightPanelVisible(true);
+                window.dispatchEvent(new CustomEvent(NEW_TERMINAL_EVENT, { detail: { parentSessionId: contextMenu.sessionId } }));
               }} className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-electric/20 hover:text-cyber-electric">
-              <span aria-hidden="true">{panel === 'right' ? '↳' : '↓'}</span>
-              {panel === 'right' ? tr('New linked local terminal: right') : tr('New linked local terminal: bottom')}
-            </button>)}
+              {tr('New linked local terminal')}
+            </button>
             <div className="my-1 border-t border-cyber-line/50" />
           </>}
           {contextMenu.workingDir && !sessions.find(s => s.id === contextMenu.sessionId)?.cliName.startsWith('SSH: ') && <button
@@ -3156,112 +2458,11 @@ export function TerminalPanel({
             }} className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-electric/20 hover:text-cyber-electric">
             {tr('Open in VS Code')}
           </button>}
-          {contextMenu.source === 'mini' ? (
-            <>
-              <button
-                type="button"
-                data-mini-context-action="new"
-                onClick={() => {
-                  const targetPanel = contextMenu.panel ?? 'right';
-                  setContextMenu(null);
-                  window.dispatchEvent(new CustomEvent(NEW_TERMINAL_EVENT, { detail: { panel: targetPanel, parentSessionId: contextMenu.sessionId } }));
-                }}
-                className="flex w-full items-center justify-between gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-neon/20 hover:text-cyber-neon transition cursor-pointer"
-              >
-                <span>{tr("➕ New Terminal")}</span>
-                <span className="text-[9px] text-slate-500">Ctrl+`</span>
-              </button>
-              <button
-                type="button"
-                data-mini-context-action="reload"
-                onClick={() => {
-                  if (contextMenu.sessionId) {
-                    refreshMainTerminal(contextMenu.sessionId);
-                    refreshMiniTerminalFromMain(contextMenu.sessionId);
-                  } else {
-                    sessions.forEach((s) => refreshMiniTerminalFromMain(s.id));
-                  }
-                  window.dispatchEvent(new Event('clx-reload-sessions'));
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-electric/20 hover:text-cyber-electric transition cursor-pointer"
-              >{tr("🔄 Reload")}</button>
-              <button
-                type="button"
-                data-mini-context-action="toggle-display"
-                onClick={() => {
-                  saveMiniTerminalDisplayMode(miniTerminalTitleOnly ? 'preview' : 'title-only');
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center justify-between gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-electric/20 transition cursor-pointer"
-              >
-                <span>{miniTerminalTitleOnly ? tr("Mini terminal") : tr("Title only")}</span>
-              </button>
-              <button
-                type="button"
-                data-mini-context-action="config"
-                onClick={() => {
-                  window.dispatchEvent(new CustomEvent('open-settings', { detail: 'appearance' }));
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-electric/20 transition cursor-pointer"
-              >{tr("⚙️ Config...")}</button>
-
-              {contextMenu.sessionId && (() => {
-                const ctxSession = sessions.find((s) => s.id === contextMenu.sessionId);
-                const currentPanel = ctxSession?.panel ?? 'right';
-                const targetPanel: 'right' | 'bottom' = currentPanel === 'right' ? 'bottom' : 'right';
-                return (
-                  <>
-                    <div className="my-1 border-t border-cyber-line/50" />
-                    <button
-                      type="button"
-                      data-mini-context-action="move-panel"
-                      onClick={() => {
-                        onMoveSessionToPanel?.(contextMenu.sessionId!, targetPanel);
-                        setContextMenu(null);
-                      }}
-                      className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-electric/20 transition cursor-pointer"
-                    >{currentPanel === 'right' ? tr("⬇️ Move to Bottom Panel") : tr("➡️ Move to Right Panel")}</button>
-                    {contextMenu.workingDir && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void invoke('open_workspace_folder', { path: contextMenu.workingDir! });
-                          setContextMenu(null);
-                        }}
-                        className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-electric/20 transition cursor-pointer"
-                      >{tr("📂 Reveal in Explorer")}</button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(contextMenu.sessionId!);
-                        setContextMenu(null);
-                      }}
-                      className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-electric/20 transition cursor-pointer"
-                    >{tr("📋 Copy Session ID")}</button>
-                    <div className="my-1 border-t border-cyber-line/50" />
-                    <button
-                      type="button"
-                      data-mini-context-action="close"
-                      onClick={() => {
-                        onStopSession(contextMenu.sessionId!);
-                        setContextMenu(null);
-                      }}
-                      className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-rose-950/40 text-rose-400 hover:text-rose-300 font-bold transition cursor-pointer"
-                    >{tr("❌ Stop / Close Session")}</button>
-                  </>
-                );
-              })()}
-            </>
-          ) : (
-            <>
           {(() => {
             const sid = contextMenu.sessionId;
-            const sessionTerminal = sid ? terminalRefs.current[sid]?.term : null;
+            const sessionTerminal = contextMenu.fromMap ? contextMenu.preview : (sid ? terminalRefs.current[sid]?.term : null);
             const terminalSelection = sessionTerminal?.hasSelection() ? sessionTerminal.getSelection() : '';
-            const pageSelection = window.getSelection()?.toString() || '';
+            const pageSelection = contextMenu.fromMap ? '' : window.getSelection()?.toString() || '';
             const selectedText = (terminalSelection || pageSelection).trim();
             if (selectedText) {
               const copyMode = async (mode: TerminalCopyMode) => {
@@ -3279,6 +2480,7 @@ export function TerminalPanel({
                 <>
                   <button
                     type="button"
+                    data-terminal-context-action="copy"
                     onClick={() => { void copyMode('exact'); setContextMenu(null); }}
                     className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-neon/25 hover:text-cyber-neon text-cyber-neon transition cursor-pointer"
                   >{tr("📋 Copy")}</button>
@@ -3312,15 +2514,23 @@ export function TerminalPanel({
             return null;
           })()}
 
-          {contextMenu.sessionId && (
+          {contextMenu.sessionId && runningSessionIds.has(contextMenu.sessionId) && (
             <button
               type="button"
+              data-terminal-context-action="paste"
               onClick={async () => {
                 try {
                   const text = await navigator.clipboard.readText();
                   if (contextMenu.sessionId) {
-                    if (getUserInputTargets(contextMenu.sessionId).length > 1) pasteTerminalUserInput(contextMenu.sessionId, text);
-                    else onSendInput(contextMenu.sessionId, text);
+                    if (contextMenu.fromMap || getUserInputTargets(contextMenu.sessionId).length > 1) {
+                      pasteTerminalUserInput(contextMenu.sessionId, text, contextMenu.fromMap);
+                    } else {
+                      onSendInput(contextMenu.sessionId, text);
+                    }
+                    if (contextMenu.preview?.element?.isConnected) {
+                      contextMenu.preview.clearSelection();
+                      contextMenu.preview.focus();
+                    }
                   }
                 } catch (err) {
                   console.error('Clipboard paste failed:', err);
@@ -3339,7 +2549,7 @@ export function TerminalPanel({
                 setContextMenu(null);
               }}
               className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-neon/20 hover:text-cyber-neon transition cursor-pointer"
-            >{tr("🔄 Refresh Terminal")}</button>
+              >{tr("🔄 Refresh Terminal")}</button>
           )}
 
           {contextMenu.workingDir && (
@@ -3363,7 +2573,7 @@ export function TerminalPanel({
               className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-cyber-electric/20 transition cursor-pointer"
             >{tr("📋 Copy Session ID")}</button>
           )}
-          {contextMenu.sessionId && (() => {
+          {!contextMenu.fromMap && contextMenu.sessionId && (() => {
             const ctxSession = sessions.find(s => s.id === contextMenu.sessionId);
             const isSSH = !!ctxSession?.cliName.startsWith('SSH:');
             if (!isSSH) return null;
@@ -3412,14 +2622,13 @@ export function TerminalPanel({
               <div className="my-1 border-t border-cyber-line/50" />
               <button
                 type="button"
+                data-terminal-context-action="close"
                 onClick={() => {
                   onStopSession(contextMenu.sessionId!);
                   setContextMenu(null);
                 }}
                 className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left hover:bg-rose-950/40 text-rose-400 hover:text-rose-300 font-bold transition cursor-pointer"
               >{tr("❌ Stop / Close Session")}</button>
-            </>
-          )}
             </>
           )}
         </div>

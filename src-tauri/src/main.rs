@@ -81,16 +81,21 @@ use companion::commands::{
 use companion::terminal_command::{
     terminal_command_cancel, terminal_command_detect_environment, terminal_command_suggest,
 };
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 use ui_language::UiLanguage;
 
 fn cleanup_for_exit(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     let companion = state.companion.clone();
     let monitoring = state.monitoring.clone();
+    let sessions = state.session_manager.clone();
+    let handle = app.clone();
     tauri::async_runtime::block_on(async move {
         let _ = companion.cancel("").await;
         monitoring.stop_all_streams().await;
+        for session in sessions.list_sessions().await {
+            let _ = sessions.stop_session(&handle, &session.id).await;
+        }
     });
 }
 
@@ -364,70 +369,19 @@ fn main() {
                 .map(|directory| directory.join("ui-language"))
                 .unwrap_or(default_preference_path);
             let language = UiLanguage::load(&preference_path);
-            let copy = language.copy();
-            let show = tauri::menu::MenuItem::with_id(app, "show", copy.show, true, None::<&str>)?;
-            let hide = tauri::menu::MenuItem::with_id(app, "hide", copy.hide, true, None::<&str>)?;
-            let quit = tauri::menu::MenuItem::with_id(app, "quit", copy.quit, true, None::<&str>)?;
-            let tray_menu = tauri::menu::Menu::with_items(app, &[&show, &hide, &quit])?;
             app.manage(NativeLanguageState {
                 language: std::sync::Mutex::new(language),
-                show,
-                hide,
-                quit,
                 preference_path,
             });
-
-            let _tray = tauri::tray::TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
-                .menu(&tray_menu)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        if let Some(window) = app.get_window("main") {
-                            let _ = window.show();
-                            let _ = window.unminimize();
-                            let _ = window.set_focus();
-                            let _ = window.emit("app-window-visibility", true);
-                        }
-                    }
-                    "hide" => {
-                        if let Some(window) = app.get_window("main") {
-                            let _ = window.emit("app-window-visibility", false);
-                            let _ = window.hide();
-                        }
-                    }
-                    "quit" => {
-                        cleanup_for_exit(app);
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let tauri::tray::TrayIconEvent::Click {
-                        button: tauri::tray::MouseButton::Left,
-                        ..
-                    } = event
-                    {
-                        let app = tray.app_handle();
-                        if let Some(window) = app.get_window("main") {
-                            if window.is_visible().unwrap_or(false) {
-                                let _ = window.emit("app-window-visibility", false);
-                                let _ = window.hide();
-                            } else {
-                                let _ = window.show();
-                                let _ = window.unminimize();
-                                let _ = window.set_focus();
-                                let _ = window.emit("app-window-visibility", true);
-                            }
-                        }
-                    }
-                })
-                .build(app)?;
 
             Ok(())
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" { return; }
                 api.prevent_close();
+                static CONFIRMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if CONFIRMING.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
                 use tauri_plugin_dialog::DialogExt;
                 let w = window.clone();
                 let language = window
@@ -442,18 +396,18 @@ fn main() {
                     .dialog()
                     .message(copy.exit_message)
                     .title(copy.exit_title)
-                    .kind(tauri_plugin_dialog::MessageDialogKind::Info)
+                    .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
                     .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
-                        copy.hide_button.into(),
                         copy.quit_button.into(),
+                        copy.cancel_button.into(),
                     ))
                     .show(move |result| {
                         if result {
-                            let _ = w.emit("app-window-visibility", false);
-                            let _ = w.hide();
-                        } else {
                             cleanup_for_exit(w.app_handle());
                             w.app_handle().exit(0);
+                        } else {
+                            CONFIRMING.store(false, std::sync::atomic::Ordering::SeqCst);
+                            let _ = w.set_focus();
                         }
                     });
             }

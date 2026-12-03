@@ -1,5 +1,7 @@
 export type TerminalLinks = Record<string, string>;
 export type GraphDirection = 'horizontal' | 'vertical';
+export const TERMINAL_MAP_CARD = { width: 304, height: 192 };
+export type TerminalMapPositions = Record<string, { x: number; y: number }>;
 const STORAGE_KEY = 'clx-terminal-links';
 
 export function canLinkTerminal(links: TerminalLinks, child: string, parent: string): boolean {
@@ -60,15 +62,39 @@ export function layoutTerminalGraph(ids: readonly string[], links: TerminalLinks
   }
   const nodes = ids.map(id => {
     const pos = positions.get(id)!;
-    return { id, x: 12 + (direction === 'horizontal' ? pos.depth * 212 : pos.slot * 190), y: 12 + (direction === 'horizontal' ? pos.slot * 70 : pos.depth * 88) };
+    return { id, x: 24 + (direction === 'horizontal' ? pos.depth * 376 : pos.slot * 344), y: 24 + (direction === 'horizontal' ? pos.slot * 232 : pos.depth * 264) };
   });
+  return connectTerminalGraph(nodes, parents, direction);
+}
+
+export function connectTerminalGraph(nodes: Array<{ id: string; x: number; y: number }>, parents: TerminalLinks, direction: GraphDirection) {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const edges = Object.entries(parents).map(([child, parent]) => {
     const a = byId.get(parent)!, b = byId.get(child)!;
+    if (!a || !b) return null;
     const path = direction === 'horizontal'
-      ? `M ${a.x + 168} ${a.y + 24} H ${a.x + 190} V ${b.y + 24} H ${b.x}`
-      : `M ${a.x + 84} ${a.y + 48} V ${a.y + 68} H ${b.x + 84} V ${b.y}`;
+      ? `M ${a.x + 304} ${a.y + 96} C ${a.x + 344} ${a.y + 96}, ${b.x - 40} ${b.y + 96}, ${b.x} ${b.y + 96}`
+      : `M ${a.x + 152} ${a.y + 192} C ${a.x + 152} ${a.y + 232}, ${b.x + 152} ${b.y - 40}, ${b.x + 152} ${b.y}`;
     return { child, parent, path };
-  });
-  return { nodes, edges, width: Math.max(192, ...nodes.map(n => n.x + 180)), height: Math.max(72, ...nodes.map(n => n.y + 60)) };
+  }).filter((edge): edge is NonNullable<typeof edge> => edge !== null);
+  return { nodes, edges, width: Math.max(360, ...nodes.map(n => n.x + 328)), height: Math.max(240, ...nodes.map(n => n.y + 216)) };
+}
+
+export function readTerminalMapPositions(): TerminalMapPositions {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem('clx-terminal-map-positions') ?? '{}');
+    const positions: TerminalMapPositions = {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [id, value] of Object.entries(raw).slice(-500)) {
+        if (!value || typeof value !== 'object') continue;
+        const pos = value as { x?: unknown; y?: unknown };
+        if (typeof pos.x === 'number' && Number.isFinite(pos.x) && pos.x >= 0 && typeof pos.y === 'number' && Number.isFinite(pos.y) && pos.y >= 0) positions[id] = { x: pos.x, y: pos.y };
+      }
+    }
+    return positions;
+  } catch { return {}; }
+}
+
+export function saveTerminalMapPositions(positions: TerminalMapPositions): void {
+  try { localStorage.setItem('clx-terminal-map-positions', JSON.stringify(Object.fromEntries(Object.entries(positions).slice(-500)))); } catch { /* Optional layout persistence. */ }
 }

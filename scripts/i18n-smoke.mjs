@@ -277,64 +277,39 @@ try {
   await evaluate(`(() => {
     sessionStorage.setItem('clx-smoke-terminal-sessions', ${JSON.stringify(JSON.stringify(terminalSessions))});
     localStorage.setItem('ai-cli-right-panel-visible', 'true');
-    localStorage.setItem('clx-mini-terminal-display-mode', 'invalid-mode');
+    localStorage.setItem('clx-mini-terminal-display-mode', 'title-only');
   })()`);
   await call('Page.reload');
-  await until(() => evaluate('document.querySelectorAll("[data-mini-terminal-session] .xterm").length===3'), 'mini terminal previews');
-  assert.equal(await evaluate("localStorage.getItem('clx-mini-terminal-display-mode')"), 'preview');
-  const setMiniMode = async (_panel, mode) => {
-    await evaluate(`localStorage.setItem('ai-cli-settings-active-section','appearance');window.dispatchEvent(new CustomEvent('switch-main-view',{detail:'settings'}))`);
-    await until(() => evaluate('Boolean(document.querySelector("[data-mini-terminal-display]"))'), 'mini display select in settings');
-    await evaluate(`(() => {const select=document.querySelector('[data-mini-terminal-display]');select.value=${JSON.stringify(mode)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-    await until(() => evaluate(`document.querySelector('[data-mini-terminal-display]')?.value===${JSON.stringify(mode)}`), 'shared mini display mode');
+  await until(() => evaluate('document.querySelectorAll("[data-live-terminal-preview] .xterm").length===3'), 'live map previews');
+  assert.equal(await evaluate('document.querySelectorAll("[data-mini-terminal-panel]").length'), 0);
+  assert.deepEqual((await evaluate('Array.from(document.querySelectorAll("[data-terminal-graph-node]"),card=>card.title)')).sort(), terminalSessions.map(session=>session.title).sort());
+  await evaluate("document.querySelector('[data-terminal-graph-toggle]').click()");
+  await until(() => evaluate('document.querySelectorAll("[data-live-terminal-preview]").length===0'), 'map collapsed');
+  await evaluate("window.__smokeEmit('cli-output',{sessionId:'mini-right-a',cliName:'Codex',chunk:'\\u001b]2;Agent Alpha renamed Tiếng Việt 한국어\\u0007OUTPUT_WHILE_HIDDEN\\r\\n',stream:'stdout'})");
+  await until(() => evaluate('document.querySelector("[data-terminal-main-session=mini-right-a]").textContent.includes("OUTPUT_WHILE_HIDDEN")'), 'output received while map is hidden');
+  await evaluate("document.querySelector('[data-terminal-graph-toggle]').click()");
+  await until(() => evaluate('document.querySelector("[data-live-terminal-preview=mini-right-a]")?.textContent.includes("OUTPUT_WHILE_HIDDEN")'), 'map restores current output');
+  assert.equal(await evaluate('document.querySelector("[data-terminal-graph-node=mini-right-a]").title'), 'Agent Alpha renamed Tiếng Việt 한국어');
+  await call('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await evaluate('document.querySelector("[data-terminal-graph-node=mini-bottom]").click()');
+  await until(() => evaluate('document.querySelector("[data-terminal-graph-node=mini-bottom]")?.getAttribute("aria-current")==="true"'), 'mouse card selection');
+  await until(() => evaluate('!!document.activeElement?.closest("[data-terminal-main-session=mini-bottom]")'), 'main terminal focus after card activation');
+  await evaluate('document.querySelector("[data-terminal-graph-node=mini-right-b]").focus()');
+  assert.equal(await evaluate('document.activeElement?.dataset.terminalGraphNode'), 'mini-right-b');
+  for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
+  await until(() => evaluate('document.querySelector("[data-terminal-graph-node=mini-right-b]")?.getAttribute("aria-current")==="true"'), 'keyboard card selection');
+  for (const [index, language] of ['en', 'vi', 'ko'].entries()) {
+    await selectLanguage(language);
     await evaluate("window.dispatchEvent(new CustomEvent('switch-main-view',{detail:'terminal'}))");
-  };
-  await evaluate("window.__smokeEmit('cli-output',{sessionId:'mini-right-a',cliName:'Codex',chunk:'OUTPUT_BEFORE_MODE\\r\\n',stream:'stdout'})");
-  await until(() => evaluate('document.querySelector("section .xterm")?.textContent.includes("OUTPUT_BEFORE_MODE")'), 'main terminal output before mode change');
-  await until(() => evaluate('(() => {const panel=document.querySelector("[data-mini-terminal-panel=bottom]");return Math.abs(panel.getBoundingClientRect().height-parseFloat(panel.style.height))<1;})()'), 'preview tray height settled');
-  const previewHeight = await evaluate('document.querySelector("[data-mini-terminal-panel=bottom]").getBoundingClientRect().height');
-  await setMiniMode('right', 'title-only');
-  await until(() => evaluate('document.querySelectorAll("[data-mini-terminal-session] .xterm").length===0'), 'title-only removes previews');
-  assert.equal(await evaluate('document.querySelectorAll("section .xterm").length'), 3, 'main terminals stay mounted');
-  assert.ok(await evaluate('document.querySelector("section .xterm").textContent.includes("OUTPUT_BEFORE_MODE")'));
-  await until(() => evaluate(`document.querySelector('[data-mini-terminal-panel=bottom]').getBoundingClientRect().height<${previewHeight}`), 'compact tray height');
-  assert.equal(await evaluate('document.querySelectorAll("[data-mini-terminal-panel] input[type=range]").length'), 0);
-  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("[data-mini-terminal-session]"),row=>row.title)'), [terminalSessions[2].title, terminalSessions[0].title, terminalSessions[1].title]);
-  await evaluate("window.__smokeEmit('cli-output',{sessionId:'mini-right-a',cliName:'Codex',chunk:'\\u001b]2;Agent Alpha renamed Tiếng Việt 한국어\\u0007OUTPUT_IN_TITLE_MODE\\r\\n',stream:'stdout'})");
-  await until(() => evaluate('document.querySelector("[data-mini-terminal-session=mini-right-a]")?.title==="Agent Alpha renamed Tiếng Việt 한국어"'), 'live title in compact mode');
-  await evaluate('document.querySelector("[data-mini-terminal-session=mini-bottom]").click()');
-  await until(() => evaluate('document.querySelector("[data-mini-terminal-session=mini-bottom]")?.getAttribute("aria-pressed")==="true"'), 'title row session selection');
-  await evaluate('document.querySelector("[data-mini-terminal-session=mini-right-b]").focus()');
-  for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r', unmodifiedText: '\r' } : {}) });
-  await until(() => evaluate('document.querySelector("[data-mini-terminal-session=mini-right-b]")?.getAttribute("aria-pressed")==="true"'), 'title row keyboard selection');
-  for (let index = 0; index < 3; index++) {
-    await selectLanguage(['en', 'vi', 'ko'][index]);
-    await evaluate(`localStorage.setItem('ai-cli-settings-active-section','appearance');window.dispatchEvent(new CustomEvent('switch-main-view',{detail:'settings'}))`);
-    await until(() => evaluate('Boolean(document.querySelector("[data-mini-terminal-display]"))'), 'settings mini display select');
-    assert.deepEqual(await evaluate('Array.from(document.querySelector("[data-mini-terminal-display]").options,option=>option.text)'), [catalog['Mini terminal'][index], catalog['Title only'][index]]);
-    await evaluate("window.dispatchEvent(new CustomEvent('switch-main-view',{detail:'terminal'}))");
-    assert.equal(await evaluate('document.querySelector("[data-mini-terminal-session=mini-right-a]").title'), 'Agent Alpha renamed Tiếng Việt 한국어');
+    await until(() => evaluate('!!document.querySelector("[data-terminal-map]")'), 'localized map');
+    assert.ok((await evaluate('document.querySelector("[data-terminal-map]").textContent')).includes(catalog['Live terminal map'][index]));
   }
-  await fs.writeFile(path.join(directory, 'terminal-title-only-ko.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
-  await setMiniMode('bottom', 'preview');
-  await until(() => evaluate('document.querySelectorAll("[data-mini-terminal-session] .xterm").length===3'), 'previews restored');
-  await until(() => evaluate('Array.from(document.querySelectorAll("[data-mini-terminal-session=mini-right-a] .xterm"),node=>node.textContent).some(text=>text.includes("OUTPUT_IN_TITLE_MODE"))'), 'restored preview uses current main buffer');
-  assert.equal(await evaluate('document.querySelectorAll("section .xterm").length'), 6);
-  for (let index = 0; index < 2; index++) {
-    await setMiniMode('right', 'title-only');
-    await setMiniMode('bottom', 'preview');
-  }
-  await setMiniMode('bottom', 'title-only');
-  await call('Page.reload');
-  await until(() => evaluate('document.querySelectorAll("[data-mini-terminal-mode=title-only]").length===3'), 'saved title-only mode reload');
-  assert.equal(await evaluate('document.querySelectorAll("[data-mini-terminal-session] .xterm").length'), 0);
-  assert.equal(await evaluate('document.querySelectorAll("section .xterm").length'), 3);
-  await evaluate('document.querySelector("[data-mini-terminal-session=mini-right-b] button").click()');
-  await until(() => evaluate('!document.querySelector("[data-mini-terminal-session=mini-right-b]")'), 'compact row closes matching session');
+  await evaluate('document.querySelector("[data-terminal-graph-node=mini-right-b] button").click()');
+  await until(() => evaluate('!document.querySelector("[data-terminal-graph-node=mini-right-b]")'), 'close matching map card');
   assert.deepEqual(await evaluate("window.__languageSmokeCalls.filter(call=>call.command==='stop_cli').map(call=>call.args.request.sessionId)"), ['mini-right-b']);
-  report.miniTerminalDisplay = { titleOnlyBothPanels: true, liveTitles: true, bufferPreserved: true, restoredPreviews: true, repeatSwitches: true, mouseAndKeyboardSelection: true, locales: true, savedMode: true, closeMatchingSession: true };
+  report.terminalMap = { liveTitles: true, bufferPreserved: true, restoredPreviews: true, mouseAndKeyboardSelection: true, locales: true, closeMatchingSession: true };
   await fs.writeFile(path.join(directory, 'report.json'), JSON.stringify(report, null, 2));
-  console.log('Mini terminal title-only mode, current buffers, selection, close, locales, and persistence passed');
+  console.log('Live terminal map, current buffers, selection, close and locales passed');
   console.log('AI Companion activity, visibility, order, presets, palette destination, and legacy upgrade passed');
   console.log('Unsaved prompt and reload persistence passed; runtime exceptions: ' + exceptions.length);
   for (const [language, data] of Object.entries(report.locales)) {

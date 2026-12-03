@@ -2,7 +2,9 @@
 
 ## Status
 
-Implemented.
+Implemented. The [Live Terminal Map](US-073-live-terminal-map.md) now owns
+modifier selection and accepts input from selected previews as well as the
+main terminal. The original panel behavior below is historical.
 
 ## Lane
 
